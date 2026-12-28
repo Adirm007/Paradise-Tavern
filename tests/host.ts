@@ -9,6 +9,50 @@ import path from 'node:path';
 export interface Said { text: string; model: string; asUser: boolean; /** What the plugin's hook told the agent before it read the line. */ told: string; /** The hook ended the run before the model was asked. */ over?: true }
 export interface FakeTalk { id: string; title: string; model: string; project: string; environment: string; archived: boolean; state: 'RUN_STATE_IDLE' | 'RUN_STATE_RUNNING'; at: number; said: Said[]; /** Busy with something else: lines wait here instead of being read. */ queue?: { text: string; model: string }[] }
 
+/** Relevant fields from Antigravity 2.43.1 GetAvailableModels. Agent order differs from thinking-level order. */
+function catalog() {
+  const three = [
+    { thinkingSuffix: 'low', thinkingDisplayName: 'Low' },
+    { thinkingSuffix: 'medium', thinkingDisplayName: 'Medium' },
+    { thinkingSuffix: 'high', thinkingDisplayName: 'High' },
+  ];
+  const four = [...three, { thinkingSuffix: 'xhigh', thinkingDisplayName: 'Extra High' }];
+  const groupedModels = {
+    'gemini-4-neon': { displayName: 'Gemini Neon', supportedThinkingLevels: four },
+    'gemini-4-carbon': { displayName: 'Gemini Carbon', supportedThinkingLevels: three },
+    'gemini-helium': { displayName: 'Gemini Helium', supportedThinkingLevels: four },
+    'gemini-4-hydrogen': { displayName: 'Gemini Hydrogen', supportedThinkingLevels: four },
+    'claude-opus-5-5': { displayName: 'Claude Opus 5.5', supportedThinkingLevels: three },
+    'claude-sonnet-5-5': { displayName: 'Claude Sonnet 5.5', supportedThinkingLevels: three },
+  };
+  const models: Record<string, { displayName: string; disabled?: boolean; isInternal?: boolean }> = {
+    'gemini-4-neon-high': { displayName: 'Gemini Neon (High)' },
+    'gemini-4-neon-xhigh': { displayName: 'Gemini Neon (XHigh)' },
+    'gemini-4-neon-medium': { displayName: 'Gemini Neon (Medium)' },
+    'gemini-4-neon-low': { displayName: 'Gemini Neon (Low)' },
+    'gemini-4-carbon-medium': { displayName: 'Gemini Carbon (Medium)' },
+    'gemini-4-carbon-high': { displayName: 'Gemini Carbon (High)' },
+    'gemini-4-carbon-low': { displayName: 'Gemini Carbon (Low)' },
+    'gemini-helium-high': { displayName: 'Gemini Helium (High)' },
+    'gemini-helium-xhigh': { displayName: 'Gemini Helium (XHigh)' },
+    'gemini-helium-medium': { displayName: 'Gemini Helium (Medium)' },
+    'gemini-helium-low': { displayName: 'Gemini Helium (Low)' },
+    'gemini-4-hydrogen-high': { displayName: 'Gemini Hydrogen (High)' },
+    'gemini-4-hydrogen-xhigh': { displayName: 'Gemini Hydrogen (XHigh)' },
+    'gemini-4-hydrogen-medium': { displayName: 'Gemini Hydrogen (Medium)' },
+    'gemini-4-hydrogen-low': { displayName: 'Gemini Hydrogen (Low)' },
+    'gemini-pro-orchestrator-neon': { displayName: 'Orchestrator (Neon)' },
+    'gemini-pro-orchestrator': { displayName: 'Orchestrator (Carbon)' },
+    'claude-opus-5-5-low': { displayName: 'Claude Opus 5.5 (Low)' },
+    'claude-opus-5-5-medium': { displayName: 'Claude Opus 5.5 (Medium)' },
+    'claude-opus-5-5-high': { displayName: 'Claude Opus 5.5 (High)' },
+    'claude-sonnet-5-5-low': { displayName: 'Claude Sonnet 5.5 (Low)' },
+    'claude-sonnet-5-5-medium': { displayName: 'Claude Sonnet 5.5 (Medium)' },
+    'claude-sonnet-5-5-high': { displayName: 'Claude Sonnet 5.5 (High)' },
+  };
+  return { models, groupedModels, defaultAgentModelId: 'gemini-4-neon-high', agentModelSorts: [{ displayName: 'Recommended', groups: [{ modelIds: Object.keys(models) }] }] };
+}
+
 /** The application puts a program next to its side processes; here it is a script that passes its words on. Named without an ending, so `node agentapi …` runs it. */
 const PROGRAM = `const http = require('node:http');
 const [host, port] = process.env.ANTIGRAVITY_LS_ADDRESS.split(':');
@@ -28,6 +72,9 @@ export class FakeHost {
   snatch = false;
   /** Models it has; anything else asked for by name is answered by its quickest one. */
   models = ['gemini-4-carbon-high', 'gemini-helium-medium'];
+  modelCatalog = catalog();
+  modelFailure: { status: number; data: object } | null = null;
+  useModelCatalog(): void { this.models = [...new Set([...this.models, ...Object.keys(this.modelCatalog.models)])]; }
   readonly data: string;
   readonly dist: string;
   readonly folder: string;
@@ -65,6 +112,12 @@ export class FakeHost {
   private serve(method: string, body: Record<string, any>): { status: number; data: object } {
     const missing = { status: 404, data: { code: 'not_found', message: `conversation not found: ${body.conversationId}` } };
     if (this.refuse) return { status: 500, data: { code: 'internal', message: this.refuse } };
+    if (method === 'GetAvailableModels') {
+      if (this.modelFailure) return this.modelFailure;
+      const { models, groupedModels, agentModelSorts, defaultAgentModelId } = this.modelCatalog;
+      const sorts = agentModelSorts.map(sort => ({ ...sort, groups: sort.groups.map(group => ({ modelIds: group.modelIds.filter(id => this.models.includes(id)) })) }));
+      return { status: 200, data: { response: { agentModelSorts: sorts, groupedModels, models, defaultAgentModelId: this.models.includes(defaultAgentModelId) ? defaultAgentModelId : this.models[0] } } };
+    }
     if (method === 'GetConversation') { const talk = this.talks.get(body.conversationId); return talk ? { status: 200, data: this.view(talk) } : missing; }
     if (method === 'ListConversations') return { status: 200, data: { conversations: [...this.talks.values()].filter((item) => body.includeArchived || !item.archived).sort((a, b) => b.at - a.at).slice(0, body.pageSize ?? 20).map((item) => this.view(item)) } };
     if (method === 'CreateConversation') { const talk = this.add(body.title ?? '', { model: this.models[1]!, project: body.projectId ?? '', environment: body.environmentId ?? '' }); if (body.prompt?.[0]?.text) this.hear(talk.id, body.prompt[0].text, { model: body.model ?? 'flash' }); return { status: 200, data: { conversation: this.view(talk) } }; }
@@ -93,6 +146,7 @@ export class FakeHost {
         if (this.snatch) { this.snatch = false; void this.sleep(); return; }
         const body = JSON.parse(Buffer.concat(parts).toString('utf8'));
         const method = request.url!.split('/').at(-1)!;
+        if (method === 'GetAvailableModels' && request.url !== '/exa.language_server_pb.LanguageServerService/GetAvailableModels') { answer(404, { code: 'unimplemented', message: request.url }); return; }
         this.asked.push(method === 'agentapi' ? (body as string[]).join(' ') : `${method} ${JSON.stringify(body)}`);
         if (method === 'agentapi') answer(200, this.program(body as string[])); else { const { status, data } = this.serve(method, body); answer(status, data); }
       });

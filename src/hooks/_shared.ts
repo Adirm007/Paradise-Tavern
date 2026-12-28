@@ -88,9 +88,19 @@ type Call = NonNullable<ReturnType<typeof aideOf>>;
 /** An agent some plugin keeps has come in: what it finds on its desk. From its first order on, this is the conversation it works in. */
 export const meet = (event: HookEvent, call: Call, phrase: string): Met | null => about(event, (library, conversation) => {
   const key = aideKey(call.story, call.mod);
-  const met = new Aides(library).meet(key, call.serial, conversation);
+  const aides = new Aides(library);
+  const writers = new Writers(library);
+  if (call.mod === 'chat') {
+    // A pasted phrase may be in a different contact's conversation. Leave the order
+    // untouched so the same phrase can still be used at its destination or in a new chat.
+    const intended = aides.of(key)?.meant;
+    if (writers.occupied(conversation, key) ||
+        (conversation !== intended && library.prepare('SELECT 1 FROM hearings WHERE conversation=?').get(conversation))) {
+      return { step: 'done' };
+    }
+  }
+  const met = aides.meet(key, call.serial, conversation);
   if (met && met.step !== 'done') {
-    const writers = new Writers(library);
     if (writers.meet(conversation, phrase, event.modelName ?? '') || Number(event.invocationNum ?? 0) === 0) writers.hear(key, { conversation, model: event.modelName ?? '', phrase: `${call.mod} · ${call.story}#${call.serial}` });
   }
   return met;

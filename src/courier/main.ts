@@ -32,6 +32,7 @@ const JOBS: Record<string, (input: Record<string, unknown>) => Promise<unknown>>
   '/hello': async () => ({ version: card.version }),
   '/look': (input) => host.look(talk(input.id)),
   '/recent': () => host.recent(24),
+  '/models': (input) => host.models(input.refresh === true),
   '/send': async (input) => { await host.send({ to: talk(input.to), phrase: phrase(input.phrase), model: model(input.model) }); return true; },
   '/open': (input) => host.open({ phrase: phrase(input.phrase), title: text(input.title), model: model(input.model), project: text(input.project), environment: text(input.environment) }),
 };

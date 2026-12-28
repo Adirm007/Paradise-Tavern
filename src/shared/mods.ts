@@ -16,6 +16,8 @@ export interface AideView {
   state: 'idle' | 'out' | 'taken'; at: number; conversation: string; title: string; model: string;
   /** The line that calls it, as long as nobody has answered; and whether the courier has taken it there. */
   phrase: string; sent: boolean;
+  /** When carrying by hand, distinguish conversations even if their titles are identical. */
+  recipient?: string; previous?: string;
   /** What the conversation was doing when the courier last looked. */
   talk: '' | 'idle' | 'busy' | 'gone';
 }

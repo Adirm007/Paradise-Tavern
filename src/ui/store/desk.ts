@@ -23,7 +23,8 @@ export type DrawerId = 'state' | 'cast' | 'memory' | 'lore' | 'timeline' | 'dire
 export interface Toast { id: number; level: 'info' | 'good' | 'warning' | 'error'; text: string; action?: { label: string; run: () => void } }
 export interface Confirm { title: string; body: string; yes: string; danger?: boolean; field?: { label: string; value: string; long?: boolean }; resolve: (answer: string | null) => void }
 /** A line that has not reached a conversation yet, and what stands in the way. Without a text only the place is being settled. */
-export interface Phrase { text: string; story?: string; why: Extract<Carried, { done: false }>['why']; note: string }
+type Destination = Pick<AppApi['writer.send']['in'], 'to' | 'fresh' | 'model'>;
+export interface Phrase { text: string; story?: string; why: Extract<Carried, { done: false }>['why']; note: string; destination?: Destination }
 /** How a line got away: said beside this panel, taken to a conversation, taken to one opened for it. Empty: not at all, and the player is being asked. */
 type Told = 'said' | 'sent' | 'opened' | '';
 export interface Upload { id: number; name: string; done: number }
@@ -184,7 +185,7 @@ export class Desk implements PageDesk {
     this.host.notice(this.pageStamp);
     this.mountPage();
     const { phrase } = this.state;
-    if (answer.library?.courier && before.library?.courier === false && phrase?.text && phrase.why === 'asleep') void this.carry(phrase);
+    if (answer.library?.courier && before.library?.courier === false && phrase?.text && phrase.why === 'asleep') void this.carry(phrase, phrase.destination);
   }
   /** Where the story is being written is nothing to a card's page. */
   private get pageStamp(): string { const story = this.state.story; return JSON.stringify([this.stamps.story.replace(/\|[^|]*$/, ''), story?.rev, effectiveOf(story)?.stamp, effectiveOf(story)?.viewStamp, story?.staged?.token, story?.liveEvolution]); }
@@ -245,9 +246,9 @@ export class Desk implements PageDesk {
     return 'said';
   }
   /** Sends the courier with a line, to where it goes by itself or to where the player has just said. */
-  async carry({ text, story }: { text: string; story?: string }, how: { to?: string; fresh?: boolean; model?: string } = {}): Promise<Told> {
+  async carry({ text, story }: { text: string; story?: string }, how: Destination = {}): Promise<Told> {
     const told = await this.link.call('writer.send', { phrase: text, ...(story ? { story } : {}), ...how }).catch((error: Error): Carried => ({ done: false, why: 'refused', text: error.message }));
-    this.set({ phrase: told.done ? null : { text, ...(story ? { story } : {}), why: told.why, note: told.text } });
+    this.set({ phrase: told.done ? null : { text, ...(story ? { story } : {}), why: told.why, note: told.text, destination: how } });
     if (told.done && (told.opened || how.to)) this.toast('good', SETTLED[errandOf(text)?.errand ?? 'turn'](told.title ? `「${told.title}」` : '那段对话'));
     await this.sync();
     return !told.done ? '' : told.opened ? 'opened' : 'sent';

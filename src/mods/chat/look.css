@@ -22,6 +22,9 @@
 [data-wide="false"] .pt-drawer[data-drawer="mod:chat"] { width: auto; height: calc(100% - 16px); max-width: none; }
 [data-wide="true"] .pt-drawer[data-drawer="mod:chat"]:has(.is-full) { position: fixed; inset: 4vh 4vw; width: auto; margin: auto; max-width: 1180px; z-index: 62; box-shadow: 0 0 0 100vw #070e207a, 0 26px 96px #08122750; }
 .pt-chat-app { height: 100%; position: relative; container: phone / inline-size; }
+.pt-chat-app:has(> .pt-aide) { display: flex; flex-direction: column; }
+.pt-chat-app:has(> .pt-aide) > .pt-chat-shell { flex: 1; min-height: 0; }
+.pt-chat-app > .pt-aide { max-height: 45%; overflow: auto; }
 .pt-chat-app * { min-width: 0; }
 .pt-chat-app :is(button, label, input[type="file"]) { cursor: pointer; }
 .pt-chat-app :focus-visible { outline: 2px solid var(--pt-chat-blue); outline-offset: -2px; }

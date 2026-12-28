@@ -7,7 +7,7 @@ import { titleOf } from '../core/db';
 import { Refusal, type ParadiseEngine } from '../core/engine';
 import type { AppApi, Carried, JobView, WriterView } from '../shared/api';
 import { redact } from '../sandbox/diagnostics';
-import { readHabit, TIERS } from '../shared/courier';
+import { familyOf, readHabit, TIERS } from '../shared/courier';
 import { aideOf, compileOf, errandOf, type Errand } from '../shared/phrases';
 import { Asleep, type Post } from './post';
 
@@ -72,20 +72,26 @@ export class Errands {
     const known = library.writers.of(key);
     // Somebody may have carried a line by hand to where the story is written. That conversation is not for this.
     const own = known && known.conversation !== home?.conversation ? known : null;
+    const personal = !!mod.aide?.recipient;
     /** Null: it is gone. Undefined: nobody could look. */
     const talk = own && this.post.awake ? await this.post.look(own.conversation).catch(() => undefined) : undefined;
     const row = library.aides.of(key);
     const working = row?.state === 'taken' && (talk ? talk.busy : talk === undefined && Date.now() - row.at < SILENT);
     const there: Carried = { done: true, title: own?.title ?? '', model: own?.want ?? '', opened: false };
     if (working && library.aides.ring(key)) return there;
-    const where = !own || fresh || talk === null || talk?.archived || mods.backstage.tired(story, mod.id) ? '' : own.conversation;
+    const where = personal && !fresh ? undefined : !own || fresh || talk === null || talk?.archived || mods.backstage.tired(story, mod.id) ? '' : own.conversation;
     const order = await story.exclusive(async () => mods.backstage.order(story, mod.id, where));
     if (!order) return there;
     if (!this.post.awake) return ASLEEP;
     // The line that carries it is still waiting for its turn over there; what it leads to has just been brought up to date.
     if (order.again && talk?.busy && own?.sent === `${mod.id} · ${order.order}`) return there;
     const model = asked || home?.want || home?.model;
-    return this.carry({ phrase: order.phrase, story: story.id, ...(model ? { model } : {}), ...(where ? {} : { fresh: true }) });
+    const route = personal ? (order.conversation ? { to: order.conversation } : { fresh: true }) : where ? {} : { fresh: true };
+    const sent = await this.carry({ phrase: order.phrase, story: story.id, ...(model ? { model } : {}), ...route });
+    // A saved destination may have disappeared while another recipient was active. Rebuild
+    // with a clean document ledger before opening a conversation in its place.
+    if (!fresh && personal && order.conversation && !sent.done && sent.why === 'gone') return this.call({ story: id, mod: name, fresh: true });
+    return sent;
   }
 
   private async carry(input: Send, current?: () => boolean): Promise<Delivery> {
@@ -118,7 +124,7 @@ export class Errands {
     const note = (model: string) => { if (mine && errand !== 'task') writers.carry(mine, receipt, model); };
     const writer = mine ? writers.of(mine) : null;
     const here = errand === 'turn' || errand === 'task' || errand === 'aide' || !!compileKey;
-    if (writer && !input.to && !input.fresh && writer.sent === receipt) {
+    if (writer && (!input.to || (aide && input.to === writer.conversation)) && !input.fresh && writer.sent === receipt) {
       const last = this.delivered.get(mine);
       const now = Date.now();
       const repeated = now - writer.sentAt < TWICE ||
@@ -148,9 +154,15 @@ export class Errands {
       }
       // A new conversation shows up among the player's own and spends their allowance: how it is written was settled once, or is asked now.
       const habit = readHabit(library.pref('ui.writer'));
-      const model = input.model ?? (writer?.want || writer?.model || habit.model || writers.models()[0] || '');
+      const main = errand === 'turn' || errand === 'task' || errand === 'relay';
+      const model = input.model ?? (writer?.want || writer?.model || habit.model || (main ? writers.lastMain() : writers.models()[0]) || '');
       if (!input.fresh && !aide && (!model || (here && habit.way !== 'new' && !(compileKey && input.model)))) return to ? { done: false, why: 'gone', text: '原来那段对话已经删掉或归档了。' } : { done: false, why: 'choose', text: compileKey ? '尚未选择接手首编的主笔对话或模型' : '' };
-      const title = `${NAME} · ${!story ? input.phrase.split(' ')[0] : errand === 'digest' ? `整理《${titleOf(story.db.meta())}》` : aide ? `《${titleOf(story.db.meta())}》${this.role(aide.mod)}` : titleOf(story.db.meta())}`;
+      // A pinned ID may no longer exist after a plan or account change. Never silently replace it.
+      if (main && model && !TIERS.some(item => item.id === model) && !familyOf(await this.models({}), model)) {
+        return { done: false, why: 'choose', text: `模型 ${model} 已不在当前账号的清单里，请重新选择。` };
+      }
+      const recipient = aide && story ? this.engine.mods.backstage.recipientLabel(story, aide.mod) : '';
+      const title = `${NAME} · ${!story ? input.phrase.split(' ')[0] : errand === 'digest' ? `整理《${titleOf(story.db.meta())}》` : aide ? `《${titleOf(story.db.meta())}》${this.role(aide.mod)}` : titleOf(story.db.meta())}${recipient ? ' · ' + recipient : ''}`;
       const near = await this.near();
       if (current && !current()) return stopped();
       const talk = await this.post.open({ phrase: input.phrase, title, model, project: near?.project ?? '', environment: near?.environment ?? '' });
@@ -175,13 +187,18 @@ export class Errands {
 
   async list(): Promise<AppApi['writer.list']['out']> {
     const { writers } = this.engine.library;
-    const models = writers.models();
+    const models = writers.models(), lastModel = writers.lastMain();
     try {
       const talks = await this.post.recent();
       const titles = new Map(this.engine.sessions().map((item) => [item.id, item.title]));
       const writes = new Map(writers.all().map((item) => { const [story = '', mod] = item.story.split('/'); const title = titles.get(story); return [item.conversation, title && mod ? `${title} · ${this.role(mod)}` : title ?? '']; }));
-      return { awake: true, talks: talks.map((item) => ({ id: item.id, title: item.title, at: item.at, busy: item.busy, story: writes.get(item.id) ?? '' })), models };
-    } catch (error) { if (error instanceof Asleep) return { awake: false, talks: [], models }; throw new Refusal(`没能取到最近的对话：${(error as Error).message}`); }
+      return { awake: true, talks: talks.map((item) => ({ id: item.id, title: item.title, at: item.at, busy: item.busy, story: writes.get(item.id) ?? '' })), models, lastModel };
+    } catch (error) { if (error instanceof Asleep) return { awake: false, talks: [], models, lastModel }; throw new Refusal(`没能取到最近的对话：${(error as Error).message}`); }
+  }
+
+  async models({ refresh }: AppApi['writer.models']['in']): Promise<AppApi['writer.models']['out']> {
+    try { return await this.post.models(refresh); }
+    catch (error) { throw new Refusal(`没能读取 Antigravity 的可用模型：${redact((error as Error).message)}`); }
   }
 
   async set(input: AppApi['writer.set']['in']): Promise<void> {
@@ -204,7 +221,10 @@ export class Errands {
     const named = want && !TIERS.some((item) => item.id === want);
     // A ticket handed over after the line was written takes the line along with it.
     const covers = (phrase: string, at: number) => Boolean(waiting) && (phrase === waiting!.token || (phrase.startsWith('RLY-') && at >= waiting!.at));
-    return { conversation, title, model, want, missed: named && model && want !== model && heardAt >= sentAt ? want : '', sent: covers(sent, sentAt), heard: covers(heard, heardAt), sentAt, heardAt, state: this.seen.get(conversation)?.state ?? '' };
+    // A change for the next scene is not evidence that the last request was refused.
+    // On creation the hook can run before the courier is told the new conversation ID.
+    const missed = named && model && want !== model && sent === heard && covers(sent, sentAt) ? want : '';
+    return { conversation, title, model, want, missed, sent: covers(sent, sentAt), heard: covers(heard, heardAt), sentAt, heardAt, state: this.seen.get(conversation)?.state ?? '' };
   }
 
   /** Keeps an eye on the conversations of a story while something is waiting there, so an agent who has stopped is noticed from here. The panel's next look brings it in. */

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { redact } from '../../sandbox/diagnostics';
 import type { CompileHandoff, CompileStage, HandoffState, JobView, PackDetail, ReviewLedger, ReviewProgress, ReviewSnapshot } from '../../shared/api';
-import { modelName, TIERS } from '../../shared/courier';
+import { ModelPicker } from './Writer';
 import { PACK_FILES } from '../../shared/pack';
 import { compilePhrase, type CompileIntent } from '../../shared/phrases';
 import { compileHistory, desk, sameEdition, useDesk, useJob } from '../store/desk';
@@ -32,12 +32,10 @@ export type WriterTarget = { to?: string; model?: string };
 export function WriterChoice({ target, onChange }: { target: WriterTarget; onChange: (target: WriterTarget) => void }) {
   const courier = useDesk(state => state.library?.courier);
   const { value, problem, again } = useAsync(() => desk.call('writer.list', {}), [courier]);
-  const models = [...new Set([...(value?.models ?? []), ...TIERS.map(tier => tier.id)])];
   return <>
     <Pick label="首编交给哪段对话" value={target.to ?? ''} onChange={to => onChange({ ...target, to: to || undefined })}
       options={[{ value: '', label: '沿用主笔设置' }, ...(value?.talks ?? []).map(talk => ({ value: talk.id, label: redact(talk.title || talk.id) + (talk.busy ? ' · 忙碌' : '') }))]} />
-    <Pick label="主笔模型" value={target.model ?? ''} onChange={model => onChange({ ...target, model: model || undefined })}
-      options={[{ value: '', label: '沿用此前选择' }, ...models.map(id => ({ value: id, label: modelName(redact(id)) }))]} />
+    {courier ? <ModelPicker label="主笔模型" model={target.model ?? ''} blank="沿用此前选择" onChange={model => onChange({ ...target, model: model || undefined })} /> : null}
     {(problem || value?.awake === false) && <p className="pt-dim">{problem ? redact(problem) : '信使不在岗，可手动发送口令。'} <Button small onClick={again}>刷新主笔</Button></p>}
   </>;
 }

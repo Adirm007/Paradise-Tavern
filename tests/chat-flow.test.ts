@@ -1,10 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { ParadiseEngine } from '../src/core/engine';
+import { aideKey } from '../src/core/aides';
+import { Errands } from '../src/server/errands';
+import { Post } from '../src/server/post';
 import { chat } from '../src/mods/chat';
 import { detect } from '../src/mods/chat/adapt';
 import { Log } from '../src/mods/chat/log';
 import type { Snapshot } from '../src/mods/chat/panel';
-import { pluggedWith, newStory, play } from './kit';
+import { FakeHost } from './host';
+import { holding, pluggedWith, newStory, play, tempDir } from './kit';
 
 async function open() {
   const engine = await pluggedWith([chat], 'phone');
@@ -15,6 +21,207 @@ async function open() {
   const log = () => new Log(story, story.head);
   return { engine, story, call, view, log };
 }
+
+test('通讯按知情视角接续：私聊与公共动态交替、重启、旧订单、失效与主笔隔离', async () => {
+  let { engine, story } = await open();
+  const { id } = story;
+  const key = aideKey(id, 'chat');
+  const host = new FakeHost({ data: engine.dataDir, dist: path.resolve(import.meta.dirname, '..'), folder: tempDir('chat-courier') });
+  holding.push(() => host.stop());
+  await host.start();
+  let errands = new Errands(engine, new Post(engine.dataDir));
+  const main = host.add('主笔');
+  engine.library.writers.bind(id, main.id);
+  await engine.modTool('chat', { op: 'say', text: '好友 阿棠\n好友 老周' });
+
+  const send = async (who: string, text: string, offline?: typeof main) => {
+    if (who) await engine.mods.panel(story, 'chat', 'send', { id: who, parts: [text] });
+    else new Log(story, story.head).add({ kind: 'wake', who: '', body: { reason: text }, src: 'player' });
+    if (offline) {
+      const asleep = new Errands(engine, new Post(tempDir('offline')));
+      const waiting = await asleep.ring({ story: id, mod: 'chat' });
+      assert.equal(!waiting.done && waiting.why, 'asleep');
+      const view = engine.mods.backstage.view(story, 'chat');
+      assert.equal(view.conversation, offline.id);
+      assert.equal(view.title, offline.title);
+      assert.equal(view.recipient, who);
+      assert.equal(view.previous, offline.said.at(-1)!.text);
+      assert.equal(view.sent, false);
+      errands = new Errands(engine, new Post(engine.dataDir));
+    }
+    const receipt = await errands.ring({ story: id, mod: 'chat' });
+    assert.ok(receipt.done, JSON.stringify(receipt));
+    const talk = host.talks.get(engine.library.writers.of(key)!.conversation)!;
+    const said = talk.said.at(-1)!;
+    assert.ok(said.told.includes(text), said.told);
+    await engine.modTool('chat', { op: 'say', text: who ? '消息 ' + who + '｜已读' : '' }, said.text.split('· ')[1]);
+    assert.equal(engine.library.aides.of(key)?.state, 'idle');
+    return { talk, told: said.told, opened: receipt.opened };
+  };
+  const first = await send('阿棠', '初次约定');
+  assert.ok(first.opened);
+  assert.match(first.talk.title, /通讯 · 阿棠$/);
+  assert.doesNotMatch(first.talk.title, /初次约定/);
+  assert.match(first.told, /通讯事件接口/);
+  new Log(story, story.head).release();
+  story.db.setPref('aide:chat', { ...story.db.pref<object>('aide:chat'), tokens: 60_001 });
+  const second = await send('阿棠', '再次约定');
+  assert.equal(second.talk.id, first.talk.id);
+  assert.doesNotMatch(second.told, /初次约定|通讯事件接口/);
+  assert.doesNotMatch(second.told, /已读/, '角色自己写过并已送达的回复不再重复发回');
+  const other = await send('老周', '第二位收件人');
+  assert.notEqual(other.talk.id, first.talk.id);
+  assert.doesNotMatch(other.told, /初次约定|再次约定/);
+  const world = await send('', '首次刷新');
+  assert.ok(world.opened);
+  assert.match(world.talk.title, /通讯 · 公共动态$/);
+  assert.doesNotMatch(world.told, /初次约定|第二位收件人/);
+
+  engine.close();
+  engine = new ParadiseEngine(host.data, [chat]);
+  holding.push(() => engine.shutdown());
+  story = engine.story(id);
+  errands = new Errands(engine, new Post(engine.dataDir));
+  await play(engine, story, '到了。', { prose: '天亮了。' });
+  const back = await send('阿棠', '回来继续', first.talk);
+  assert.equal(back.talk.id, first.talk.id);
+  assert.equal(back.opened, false);
+  assert.doesNotMatch(back.told, /初次约定|再次约定|第二位收件人|通讯事件接口|首次刷新/);
+  assert.equal((await send('', '二次刷新')).talk.id, world.talk.id);
+  assert.equal((await send('老周', '久等了')).talk.id, other.talk.id);
+  assert.equal(host.talks.size, 4);
+  // A pre-upgrade save knows only the active ledger and the library's hook receipts.
+  story.db.run("DELETE FROM prefs WHERE key GLOB 'aide:chat:*'");
+  engine.library.db.prepare("DELETE FROM writers WHERE story GLOB ?").run(key + '/*');
+  const recovered = await send('阿棠', '旧存档恢复');
+  assert.equal(recovered.talk.id, first.talk.id);
+  assert.match(recovered.told, /通讯事件接口/);
+  assert.doesNotMatch(recovered.told, /第二位收件人|首次刷新/);
+  other.talk.archived = true;
+  const fresh = await send('老周', '归档后再聊');
+  assert.ok(fresh.opened);
+  assert.notEqual(fresh.talk.id, other.talk.id);
+  assert.match(fresh.told, /通讯事件接口/);
+  assert.equal(main.said.length, 0);
+  engine.library.writers.bind(id, first.talk.id);
+  const changed = await send('阿棠', '旧通讯已交给主笔');
+  assert.ok(changed.opened);
+  assert.notEqual(changed.talk.id, first.talk.id);
+  assert.equal(engine.library.writers.of(id)?.conversation, first.talk.id);
+  assert.equal(first.talk.said.length, 4);
+  assert.equal(host.hear(other.talk.id, other.talk.said.at(-1)!.text).over, true);
+  assert.equal(engine.library.writers.of(key)?.conversation, changed.talk.id);
+  const replaced = story.head;
+  await play(engine, story, '改道。', { prose: '雨停了。' }, { swipeOf: replaced });
+  const branched = await send('老周', '岔路相见');
+  assert.ok(branched.opened);
+  assert.notEqual(branched.talk.id, fresh.talk.id);
+  assert.doesNotMatch(branched.told, /归档后再聊|回来继续/);
+  engine.deleteStory(id);
+  assert.deepEqual(engine.library.writers.all(), []);
+});
+
+test('通讯口令误贴到主笔或其他角色时不交付，仍可在正确的对话里继续', async () => {
+  const { engine, story, call } = await open();
+  const host = new FakeHost({ data: engine.dataDir, dist: path.resolve(import.meta.dirname, '..'), folder: tempDir('chat-manual') });
+  const main = host.add('主笔'), tang = host.add('阿棠'), zhou = host.add('老周');
+  engine.library.writers.bind(story.id, main.id);
+  const errands = new Errands(engine, new Post(engine.dataDir));
+  const desk = engine.mods.backstage;
+  await engine.modTool('chat', { op: 'say', text: '好友 阿棠\n好友 老周' });
+  const send = async (who: string, text: string, expected: typeof main, misplaced: typeof main[]) => {
+    await call('send', { id: who, parts: [text] });
+    const receipt = await errands.ring({ story: story.id, mod: 'chat' });
+    assert.equal(!receipt.done && receipt.why, 'asleep');
+    const view = desk.view(story, 'chat');
+    assert.equal(view.recipient, who);
+    for (const wrong of misplaced) {
+      const rejected = host.hear(wrong.id, view.phrase);
+      assert.equal(rejected.told, '');
+      assert.equal(rejected.over, true);
+      assert.deepEqual(desk.view(story, 'chat'), view);
+    }
+    const { told } = host.hear(expected.id, view.phrase);
+    assert.ok(told.includes(text), told);
+    assert.equal(desk.view(story, 'chat').conversation, expected.id);
+    await engine.modTool('chat', { op: 'say', text: '已读 ' + who }, view.phrase.split('· ')[1]);
+    return told;
+  };
+  await send('阿棠', '发给阿棠', tang, [main]);
+  assert.doesNotMatch(await send('老周', '发给老周', zhou, [tang, main]), /发给阿棠/);
+  assert.doesNotMatch(await send('阿棠', '只发给你', tang, [zhou, main]), /发给老周|发给阿棠|通讯事件接口/);
+  assert.equal(engine.library.writers.of(story.id)?.conversation, main.id);
+});
+
+test('通讯连发合并后只通知一次，提前派发会撤销本批原定的通知', async t => {
+  const { engine, story, call } = await open();
+  const errands = new Errands(engine, new Post(engine.dataDir));
+  const notified: string[] = [];
+  engine.mods.backstage.bell.ring = (_story, mod) => { notified.push(mod); };
+  await engine.modTool('chat', { op: 'say', text: '好友 阿棠' });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const advance = async () => {
+    t.mock.timers.tick(2500);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  };
+  await call('send', { id: '阿棠', parts: ['甲'] });
+  await call('send', { id: '阿棠', parts: ['乙'] });
+  await advance();
+  assert.deepEqual(notified, ['chat']);
+  await call('send', { id: '阿棠', parts: ['丙'] });
+  await errands.ring({ story: story.id, mod: 'chat' });
+  const waiting = engine.library.aides.of(aideKey(story.id, 'chat'))!;
+  assert.match(waiting.pages.join(''), /甲[\s\S]*乙[\s\S]*丙/);
+  await advance();
+  assert.deepEqual(notified, ['chat'], '已经派过的口令不能再打断同一份交代');
+});
+
+test('通讯在忙时收到群消息，按收件人各接一次，不重复派发或混入私聊', async () => {
+  const { engine, story, call } = await open();
+  const host = new FakeHost({ data: engine.dataDir, dist: path.resolve(import.meta.dirname, '..'), folder: tempDir('chat-group') });
+  holding.push(() => host.stop());
+  await host.start();
+  const errands = new Errands(engine, new Post(engine.dataDir));
+  const ring = () => errands.ring({ story: story.id, mod: 'chat' });
+  const scheduled: ReturnType<typeof ring>[] = [];
+  engine.mods.backstage.bell.ring = () => { scheduled.push(ring()); };
+  const talk = () => host.talks.get(engine.library.writers.of(aideKey(story.id, 'chat'))!.conversation)!;
+  const finish = async (who: string) => {
+    const here = talk();
+    assert.ok(here.title.endsWith(who));
+    const result = await engine.modTool('chat', { op: 'say', text: '已读 ' + who }, here.said.at(-1)!.text.split('· ')[1]);
+    assert.match(typeof result === 'string' ? result : result.text, /办完了/);
+    here.state = 'RUN_STATE_IDLE';
+  };
+  const next = async () => {
+    // at.ring schedules its callback with setImmediate, after the current story write.
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(scheduled.length, 1);
+    const result = await scheduled.shift()!;
+    assert.ok(result.done, JSON.stringify(result));
+    return talk();
+  };
+  await engine.modTool('chat', { op: 'say', text: '好友 阿棠\n好友 老周' });
+  await call('send', { id: '老周', parts: ['只给老周'] });
+  await ring();
+  const zhou = talk();
+  zhou.state = 'RUN_STATE_RUNNING';
+  const group = await call('group', { name: '晚班', members: ['阿棠', '老周'] });
+  await call('send', { id: group, parts: ['全员集合'] });
+  await ring();
+  assert.equal(zhou.said.length, 1);
+  await finish('老周');
+  const tang = await next();
+  assert.match(tang.said[0]!.told, /全员集合/);
+  assert.doesNotMatch(tang.said[0]!.told, /只给老周/);
+  await finish('阿棠');
+  assert.equal((await next()).id, zhou.id);
+  assert.equal(zhou.said.length, 2);
+  assert.match(zhou.said.at(-1)!.told, /全员集合/);
+  assert.doesNotMatch(zhou.said.at(-1)!.told, /通讯事件接口/);
+  await finish('老周');
+  assert.equal(host.talks.size, 2);
+});
 
 test('通讯开关按卡片形态替换，气泡历史不删，整页保留，导入去重', async () => {
   const { story, engine, call, view } = await open();

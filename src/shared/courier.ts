@@ -4,6 +4,12 @@
 export const COURIER_FILE = 'courier.json';
 export interface CourierCard { address: string; key: string; pid: number; version: string }
 
+/** Only variants listed by the host can be sent. Their IDs already include the thinking level. */
+export interface ModelVariant { id: string; effort: string; label: string }
+export interface ModelFamily { id: string; name: string; variants: ModelVariant[]; defaultId?: string }
+export interface ModelCatalog { defaultId: string; families: ModelFamily[] }
+export const familyOf = (catalog: ModelCatalog, id: string) => catalog.families.find(family => family.variants.some(variant => variant.id === id));
+
 /** How a new story finds its writer. Kept as `ui.writer`. */
 export interface WriterHabit { /** `new` opens a conversation without asking. */ way: 'ask' | 'new'; /** What such a conversation is written with. */ model: string }
 export const readHabit = (value: unknown): WriterHabit => { const { way, model } = (value ?? {}) as Partial<WriterHabit>; return { way: way === 'new' ? 'new' : 'ask', model: typeof model === 'string' ? model : '' }; };

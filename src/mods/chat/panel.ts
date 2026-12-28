@@ -57,13 +57,6 @@ function snapshot(at: At) {
 }
 export type Snapshot = ReturnType<typeof snapshot>;
 
-const pending = new WeakMap<At['story'], NodeJS.Timeout>();
-function notify(at: At, now: boolean) {
-  clearTimeout(pending.get(at.story));
-  if (now) { pending.delete(at.story); at.ring(); return; }
-  pending.set(at.story, setTimeout(() => { pending.delete(at.story); at.ring(); }, 2500).unref());
-}
-
 export function panel(at: At, op: string, input: unknown) {
   const { story, head } = at;
   if (op === 'cloud') return cloud(input);
@@ -204,6 +197,6 @@ export function panel(at: At, op: string, input: unknown) {
     return null;
   });
   at.touch();
-  if (ring) notify(at, immediate);
+  if (ring) at.ring(immediate ? 0 : 2500);
   return result;
 }

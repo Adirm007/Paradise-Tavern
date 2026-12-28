@@ -124,11 +124,11 @@ export function ChatDrawer() {
             {(tab === '朋友圈' || tab === '同城') && <Feed city={tab === '同城'}/>}
             {tab === '我' && <Me/>}
           </div>
-          {!state.staffed && mod.aide?.state === 'out' && <AideLine mod="chat" doing="正在处理消息"/>}
         </section>
         {room ? <Talk key={room.id} room={room} back={() => choose('')}/> : wide && <div className="pt-chat-rest"><Icon name="chat" size={58}/><span>选择会话</span></div>}
         {popup && <div className="pt-chat-overlay" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>{popup}</div>}
       </div>
+      {!state.staffed && mod.aide?.state === 'out' && <AideLine mod="chat" doing="正在处理消息"/>}
     </div>
   </Context.Provider>;
 }

@@ -29,9 +29,19 @@
 | `mod.set` | `{ story?, mods: { [id]: { on?, settings? } } }` | 成功返回 `null`。省略故事编号时写书库默认值。 |
 | `mod.call` | `{ story?, mod, op, input? }` | 有故事编号时调用 `panel`，省略时调用 `shelf`。返回 JSON。 |
 | `mod.ring` | `{ story, mod, fresh? }` | 信使投递结果 `Carried`。 |
+| `writer.models` | `{ refresh?: boolean }` | 当前账号的 `{ defaultId, families }`。每个系列返回 `id`、`name`、`defaultId` 和 `variants`。每个可选组合为 `{ id, effort, label }`，不支持单独设置思考强度时后两项为空。 |
+| `writer.list` | `{}` | `talks` 是最近对话，`models` 是历史记录，`lastModel` 是上次正文或续接实际使用的模型。 |
 | `rp_mod` | `{ story?, mod, op, text?, id?, files? }` | 由 `tool` 接收，返回文字或带图结果。后台使用带订单序号的故事编号。 |
 
+信使的 `/models` 调用宿主的 `LanguageServerService.GetAvailableModels`。手动刷新传 `forceRefresh: true`。从 `response.agentModelSorts[].groups[].modelIds` 依次取出对话模型，排除 `models` 中禁用和内部条目。只用 `groupedModels` 标注清单内已有的组合。面板把具体组合的 `id` 写入 `ui.writer.model` 或 `writer.set.model`，通过 `CreateConversation.model` 或 `agentapi send-message --as-user --model` 投递。读取失败时显示原因。旧版自动档位仍兼容。自动新开、手动新开和重试创建主笔对话前均核对具体型号，失效时保留口令并要求重选。
+
+`writer.lastMain` 只保存上次正文或续接回执中的实际型号。升级时从旧回执中读取，之后同一对话里的推演不会覆盖它。
+
 插件调用 `at.ring()` 后，`aide.brief` 返回本次资料或 `null`。后台对话以 `<故事编号>/<插件编号>` 单独绑定，序号区分不同任务。状态依次为 `out`、`taken`、`idle`。资料按页交付，`about` 保存任务对应的上下文，回写以任务发起时的分支为准。处理期间到达的新事件可接在同一次工作中。关闭插件会撤销尚未完成的后台任务。
+
+通讯通过 `aide.recipient(at)` 先选本次知情视角，再用同一视角的已读记录生成资料。切换视角时分别保存对话归属、任务依赖和文档批次，仍只保留一个活动订单。旧存档能从唯一的已完成订单回执确认对话时，首次接回会补发完整资料。复用前核对所属故事、分支、资料依赖和宿主状态。对话被删除或归档后新开时也会重新交付完整资料。通讯不再按累计估算字数换对话。
+
+`at.ring(delayMs)` 将同一故事、同一插件的连发合并，提前派发时撤销原定通知。群消息依次交给各收件人，进行中的订单可直接接续同一人的新消息。手动将通讯口令贴到主笔或其他角色的对话时，钩子终止这次领取，原口令仍可在正确的对话里使用。
 
 通讯的 `open` 返回可见快照，`lines` 按会话、检索词和游标读取历史，`send` 写入消息，`queue` 写入音频分享。连发合并通知通讯后台。朋友圈的可见范围、评论和点赞在服务端筛选。原卡兼容模式按卡号和版本保存，`omitPanels` 只影响原卡页本次挂载。导入可传 `{ records, fields: { sender, peer, text, clock } }`，无消息编号时按相同记录的出现次序区分连续气泡。
 

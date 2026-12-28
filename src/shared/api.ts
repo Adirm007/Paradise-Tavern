@@ -13,6 +13,7 @@ import type { DigestSizes, DigestView, DigestWay } from '../core/digest';
 import type { ImportReport } from '../core/importer';
 import type { TidyLot, TidyMark, TidyWishes } from '../core/tidy';
 import type { Abilities, AffordanceRecord } from './abilities';
+import type { ModelCatalog } from './courier';
 import type { Art, ArtAsk, ArtUse, Sight } from './art';
 import type {
   BackgroundTaskRecord, CapabilityAnswer, CapabilityQuery, CharacterBelief, CompileHandoff, CompileLineage,
@@ -218,7 +219,9 @@ export interface BaseAppApi {
   /** Has a pass phrase carried to the conversation that writes the story: the known one, the one named in `to`, or with `fresh` a new one. */
   'writer.send': { in: { phrase: string; story?: string; to?: string; fresh?: boolean; model?: string }; out: Carried };
   /** Conversations to choose from, and models that have answered before. */
-  'writer.list': { in: Record<string, never>; out: { awake: boolean; talks: TalkView[]; models: string[] } };
+  'writer.list': { in: Record<string, never>; out: { awake: boolean; talks: TalkView[]; models: string[]; lastModel: string } };
+  /** The current account's agent models. History in writer.list is never a list of available models. */
+  'writer.models': { in: { refresh?: boolean }; out: ModelCatalog };
   /** Settles by hand where a story is written and by which model; `to: null` leaves it open again. */
   'writer.set': { in: { story: string; to?: string | null; model?: string }; out: null };
   draft: { in: { story: string; text: string }; out: null };

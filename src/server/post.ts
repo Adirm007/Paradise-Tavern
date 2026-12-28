@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { alive, type Talk } from '../courier/host';
-import { COURIER_FILE, type CourierCard } from '../shared/courier';
+import { COURIER_FILE, type CourierCard, type ModelCatalog } from '../shared/courier';
 
 /** Nobody is there to carry anything. */
 export class Asleep extends Error { constructor() { super('信使没有在岗'); } }
@@ -36,6 +36,7 @@ export class Post {
 
   look(id: string): Promise<Talk | null> { return this.ask('/look', { id }, 6000); }
   recent(): Promise<Talk[]> { return this.ask('/recent', {}, 8000); }
+  models(refresh = false): Promise<ModelCatalog> { return this.ask('/models', { refresh }, 15_000); }
   async send(input: { to: string; phrase: string; model: string }): Promise<void> { await this.ask('/send', input); }
   open(input: { phrase: string; title: string; model: string; project: string; environment: string }): Promise<Talk> { return this.ask('/open', input); }
 }

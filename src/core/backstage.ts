@@ -11,7 +11,7 @@ import type { Row } from './db';
 import type { Tree } from './state';
 import { activeRevisions, effectivePack } from './effective-pack';
 import type { LibraryDB } from './library';
-import { Perspective, perceived, type PerspectiveTime } from './perspective';
+import { Perspective, PUBLIC, perceived, type PerspectiveTime } from './perspective';
 import { dependencyAddress, WorldSim } from './world-sim';
 import type { AideView } from '../shared/mods';
 import { aidePhrase, orderOf } from '../shared/phrases';
@@ -495,7 +495,7 @@ export interface About { head: number; about: string; perspective?: string; deps
 type Bench = (story: Story, id: string, courier?: Courier, order?: About) => { mod: Mod; at: At };
 
 const SCOPE = ['doc:'];
-/** Every question to the model carries the whole conversation along, so it is not left to grow forever. All that matters is kept in the story. */
+/** Default handoff point for assistants that do not maintain dedicated recipient conversations. */
 const TIRED = 60_000;
 
 /** Standing documents the way an agent reads them: new ones whole, changed ones by line, withdrawn ones by name. */
@@ -536,19 +536,17 @@ export class Backstage {
     const held = this.held(story, id);
     if (held && conversation && held.conversation === conversation) return held;
     if (held) story.db.run('DELETE FROM docs_sent WHERE epoch = ?', held.epoch);
+    return this.empty(story, conversation);
+  }
+  private empty(story: Story, conversation: string): Ledger {
     const epoch = Math.min(0, story.db.pref<number>('aide:epoch') ?? 0) - 1;
     story.db.setPref('aide:epoch', epoch);
     return { epoch, conversation, tokens: 0, head: story.head, about: '' };
   }
 
-  /** True when the next order is better read in a new conversation. */
-  tired(story: Story, id: string): boolean {
-    const { mod, at } = this.bench(story, id);
-    const last = this.held(story, id);
-    if (!last) return id === 'chat';
+  private stale(story: Story, last: Ledger): boolean {
     if (last.perspective && !last.conversation) return true;
     if (last.head && !story.db.chain(story.head).includes(last.head)) return true;
-    if (last.tokens > (mod.aide?.room?.(at) ?? TIRED)) return true;
     if (last.perspective && last.taskId) {
       if (!story.db.one('SELECT 1 FROM tasks WHERE id=?', last.taskId)) return true;
       const check = reviewTask(story, last.taskId, last.head);
@@ -559,11 +557,74 @@ export class Backstage {
         if (docs.some(key => current.versions?.[key] !== check.task.deps.versions?.[key])) return true;
       }
     }
-    if (id === 'chat') {
-      const next = mod.aide?.brief(this.bench(story, id, new Courier(story.db, last.epoch)).at);
-      if (next && next.perspective !== last.perspective) return true;
-    }
     return false;
+  }
+
+  /** True when the next order cannot go to the currently active conversation. */
+  tired(story: Story, id: string): boolean {
+    const { mod, at } = this.bench(story, id);
+    const last = this.held(story, id);
+    if (!last) return !!mod.aide?.recipient;
+    if (mod.aide?.recipient) {
+      const next = mod.aide.recipient(at);
+      if (next && next !== last.perspective) return true;
+    } else if (last.tokens > (mod.aide?.room?.(at) ?? TIRED)) return true;
+    return this.stale(story, last);
+  }
+
+  /** A story file can be copied or restored. Only the local library can name a destination. */
+  private slot(story: Story, id: string, who: string) {
+    const name = fingerprint(who);
+    return { owner: `${aideKey(story.id, id)}/${name}`, pref: `aide:${id}:${name}` };
+  }
+
+  /** Old versions kept just the last ledger. A unique hook receipt for a completed order
+   * identifies another recipient's conversation, but not which pages it actually read. */
+  private previous(story: Story, id: string, who: string): Ledger | null {
+    const task = story.db.one(`SELECT id, target_branch, status, json_extract(input, '$.serial') AS serial
+      FROM tasks WHERE story_id=? AND phase=? AND perspective=? ORDER BY id DESC LIMIT 1`, story.id, 'aide:' + id, who);
+    if (!task?.serial || task.status !== 'done') return null;
+    const phrase = aidePhrase(id, orderOf(story.id, task.serial));
+    const heard = this.engine.library.db.prepare('SELECT conversation FROM hearings WHERE phrase=?').all(phrase);
+    if (heard.length !== 1) return null;
+    return { conversation: String(heard[0]!.conversation), head: task.target_branch, taskId: task.id, perspective: who, epoch: 0, tokens: 0, about: '' };
+  }
+
+  private resume(story: Story, id: string, who: string, active: Ledger | null): Ledger | null {
+    const { writers } = this.engine.library;
+    const here = active?.perspective === who;
+    const slot = this.slot(story, id, who);
+    const owner = here ? aideKey(story.id, id) : slot.owner;
+    const known = writers.of(owner);
+    const last = here ? active : known ? story.db.pref<Ledger>(slot.pref) : this.previous(story, id, who);
+    if (!last?.conversation || !last.taskId || last.perspective !== who) return null;
+    if ((here || known) && known?.conversation !== last.conversation) return null;
+    // A player may have since chosen this conversation to write a story or run another assistant.
+    if (writers.occupied(last.conversation, owner)) return null;
+    if (this.stale(story, last)) return null;
+    return last.epoch ? last : this.empty(story, last.conversation);
+  }
+
+  /** Keep a single active order and hook key. Park the completed recipient's ledger and its
+   * document epoch together before a different recipient takes over the same key. */
+  private switchRecipient(story: Story, id: string, who: string, active: Ledger | null, next: Ledger): void {
+    if (active?.epoch === next.epoch) return;
+    const { writers } = this.engine.library;
+    const key = aideKey(story.id, id);
+    const clear = (epoch: number) => { if (epoch < 0 && epoch !== next.epoch) story.db.run('DELETE FROM docs_sent WHERE epoch=?', epoch); };
+    const parked = active?.perspective && active.perspective !== who && this.slot(story, id, active.perspective);
+    if (parked && active?.conversation && !active.waiting && writers.move(key, parked.owner, active.conversation)) {
+      story.db.setPref(parked.pref, active);
+    } else if (active) clear(active.epoch);
+    const slot = this.slot(story, id, who);
+    const restored = story.db.pref<Ledger>(slot.pref);
+    if (restored) clear(restored.epoch);
+    story.db.setPref(slot.pref, undefined);
+    if (!next.conversation || !writers.move(slot.owner, key, next.conversation)) {
+      writers.forget(slot.owner);
+      if (next.conversation) writers.bind(key, next.conversation);
+      else writers.forget(key);
+    }
   }
 
   private attach(story: Story, id: string, serial: number, order: About, pages: string[]) {
@@ -617,8 +678,9 @@ export class Backstage {
     setImmediate(() => this.bell.ring(story.id, id));
   }
 
-  /** Writes down what a plugin has for its agent, for the conversation that is going to read it; an empty name stands for one still to be opened. With nothing to do nothing is written, and what nobody has read yet is called off. */
-  order(story: Story, id: string, conversation: string): { phrase: string; order: string; again: boolean } | null {
+  /** An empty id requests a fresh conversation. If omitted, resolve the recipient here,
+   * under the same story lock as the brief and document comparison. */
+  order(story: Story, id: string, conversation?: string): { phrase: string; order: string; again: boolean; conversation: string } | null {
     const key = aideKey(story.id, id);
     bindTaskLibrary(story, this.engine.library);
     const pending = this.aides.of(key);
@@ -627,15 +689,24 @@ export class Backstage {
       const held = story.db.one('SELECT progress FROM tasks WHERE id=? AND status=? AND cancelled=0', previous.taskId, 'working');
       if (held?.progress && JSON.parse(held.progress).phase === 'resumed') {
         const order = orderOf(story.id, pending.serial);
-        return { phrase: aidePhrase(id, order), order, again: false };
+        return { phrase: aidePhrase(id, order), order, again: false, conversation: pending.meant };
       }
     }
-    if (conversation && this.tired(story, id)) conversation = '';
-    const ledger = this.ledger(story, id, conversation);
-    const made = this.compose(story, id, ledger);
+    const recipient = this.engine.mods.list.find(item => item.id === id)?.aide?.recipient;
+    const who = recipient?.(this.bench(story, id).at);
+    const active = recipient ? this.held(story, id) : null;
+    let ledger: Ledger | null;
+    if (recipient) {
+      const saved = who && conversation !== '' ? this.resume(story, id, who, active) : null;
+      ledger = saved && (!conversation || saved.conversation === conversation) ? saved : who ? this.empty(story, '') : null;
+    } else {
+      if (conversation && this.tired(story, id)) conversation = '';
+      ledger = this.ledger(story, id, conversation ?? '');
+    }
+    const made = ledger && this.compose(story, id, ledger);
     const row = this.aides.of(key);
     const prior = story.db.pref<Ledger>(`aide:${id}`);
-    if (!made) {
+    if (!made || !ledger) {
       if (row?.state === 'out') {
         this.aides.drop(key, row.serial);
         if (prior?.taskId && story.db.one('SELECT 1 FROM tasks WHERE id=?', prior.taskId)) cancelTask(story, prior.taskId);
@@ -643,13 +714,16 @@ export class Backstage {
       }
       return null;
     }
+    if (who && who !== made.order.perspective) throw new Refusal('通讯收件人与任务视角不一致');
+    conversation = ledger.conversation;
+    if (who) this.switchRecipient(story, id, who, active, ledger);
     if (row?.state === 'out' && (prior?.perspective !== made.order.perspective ||
       (prior?.head && !story.db.chain(made.order.head).includes(prior.head)))) this.aides.drop(key, row.serial);
     const { serial, again } = this.aides.write(key, { meant: conversation, wish: made.wish }, made.pages);
     const taskId = this.attach(story, id, serial, made.order, made.pages(serial));
     this.keep(story, id, { ...ledger, ...made.order, taskId, tokens: ledger.tokens + (again ? 0 : made.tokens), waiting: { serial, pages: made.docs, active: made.active } });
     this.engine.mods.touch(story);
-    return { phrase: aidePhrase(id, orderOf(story.id, serial)), order: orderOf(story.id, serial), again };
+    return { phrase: aidePhrase(id, orderOf(story.id, serial)), order: orderOf(story.id, serial), again, conversation };
   }
   /** An order for the agent that is asking right now, in place of the one it has. */
   private anew(story: Story, id: string, serial: number, ledger: Ledger, origin?: About): string | null {
@@ -723,7 +797,13 @@ export class Backstage {
     // The plugin has just applied its own writes inside the story's exclusive section.
     if (origin.taskId) story.db.run(`UPDATE tasks SET status='done',answer=?,progress=?,updated_at=?
       WHERE id=? AND story_id=? AND cancelled=0 AND status='working'`, call.text ?? '', JSON.stringify({ phase: 'done' }), Date.now(), origin.taskId, story.id);
-    if (this.aides.close(key, serial)) { this.engine.mods.touch(story); return say(`${told.text}\n办完了，对话里不用再说什么。`.trim()); }
+    if (this.aides.close(key, serial)) {
+      // One group message can have more recipients even without a second ring. If a ring
+      // did arrive during the order, the continuation below owns the next dispatch.
+      if (at.head === story.head && mod.aide.recipient?.(at)) at.ring();
+      this.engine.mods.touch(story);
+      return say(`${told.text}\n办完了，对话里不用再说什么。`.trim());
+    }
     // Something came up while the agent was busy. It is here anyway, and has everything in front of it; only what another model is to do waits for its own line.
     const fits = (mod.aide.model?.(this.bench(story, id).at) ?? '') === row.wish;
     const next = fits ? this.anew(story, id, serial, this.held(story, id)!) : null;
@@ -785,12 +865,26 @@ export class Backstage {
 
   // -- For the panel --------------------------------------------------------------------------
 
+  recipientLabel(story: Story, id: string): string {
+    if (id !== 'chat') return '';
+    const who = story.db.pref<Ledger>('aide:chat')?.perspective;
+    if (who === PUBLIC) return '公共动态';
+    return typeof who === 'string' && !who.startsWith('@') ? who.replace(/\s+/g, ' ').trim() : '';
+  }
+
   view(story: Story, id: string): AideView {
     const key = aideKey(story.id, id);
     const row = this.aides.of(key);
-    const writer = this.engine.library.writers.of(key);
+    const { writers, db } = this.engine.library;
+    const known = writers.of(key);
+    const writer = row?.state === 'out' && (known?.conversation !== row.meant || known?.conversation === writers.of(story.id)?.conversation) ? null : known;
     const order = row ? orderOf(story.id, row.serial) : '';
-    return { state: row?.state ?? 'idle', at: row?.at ?? 0, conversation: writer?.conversation ?? '', title: writer?.title ?? '', model: writer?.model ?? '', phrase: row?.state === 'out' ? aidePhrase(id, order) : '', sent: Boolean(writer && row && writer.sent === `${id} · ${order}`), talk: writer ? this.bell.seen(writer.conversation) : '' };
+    const sent = writer?.sent === `${id} · ${order}`;
+    const phrase = row?.state === 'out' ? aidePhrase(id, order) : '';
+    const previous = phrase && !sent && writer ? String(db.prepare('SELECT phrase FROM hearings WHERE conversation=?').get(writer.conversation)?.phrase ?? '') : '';
+    const recipient = phrase && this.recipientLabel(story, id);
+    return { state: row?.state ?? 'idle', at: row?.at ?? 0, conversation: writer?.conversation ?? '', title: writer?.title ?? '', model: writer?.model ?? '', phrase, sent, talk: writer ? this.bell.seen(writer.conversation) : '',
+      ...(recipient && { recipient }), ...(previous.startsWith(aidePhrase(id, story.id + '#')) && { previous }) };
   }
 }
 

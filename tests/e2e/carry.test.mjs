@@ -9,6 +9,7 @@ let app;
 before(async () => {
   room = await Ground.open('carry', { cards: ['harbor'], global: true, courier: true });
   ({ app } = room);
+  app.useModelCatalog();
   const hours = (count) => Date.now() - count * 3_600_000;
   app.add('随便聊聊', { at: hours(3), project: 'proj-1', environment: 'env-1' });
   app.add('把旧仓库的构建脚本整理一下，再看看依赖为什么这么大，能不能换成别的', { at: hours(26), model: 'gemini-helium-medium', state: 'RUN_STATE_RUNNING' });
@@ -20,6 +21,12 @@ const talk = (title) => [...app.talks.values()].find((item) => item.title.includ
 const strip = () => room.ui(`document.querySelector('.pt-waiting')?.innerText ?? ''`);
 const asking = `document.querySelector('.pt-placing')`;
 const modal = `document.querySelector('.pt-modal')`;
+const picker = `document.querySelector('.pt-placing .pt-model-picker select')`;
+const choose = async (where, family) => {
+  await room.until(`document.querySelector('${where} .pt-model-picker select')`, '已读取模型清单');
+  await room.ui(`(() => { const pick = document.querySelector('${where} .pt-model-picker select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(pick, '${family}'); pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await room.until(`document.querySelector('${where} .pt-model-picker select')?.value === '${family}'`, '选中 ' + family);
+};
 /** Says a line the way a player does, on the built-in stage or in the card's own page. */
 async function say(line, within = []) { await room.write('#send_textarea', line, { within }); await room.enterKey(); }
 /** Waits until a conversation has been told something new and gives the line back. */
@@ -33,10 +40,22 @@ test('第一句话问一次交给谁，选定之后每一幕都自己送到', as
   await room.until(`pt.desk.get().page.state === 'ready'`, '原卡界面');
   await say('我去问问那条夜里开出去的船。', [PAGE]);
   await room.until(asking, '问交给哪段对话');
-  assert.match(await room.ui(`${modal}.innerText`), /新开一段对话[\s\S]*Pro[\s\S]*Flash Lite[\s\S]*接到已有的对话[\s\S]*随便聊聊[\s\S]*正忙着[\s\S]*没有名字的对话[\s\S]*自己发一次[\s\S]*继续 T2 · TK-/);
+  await room.until(picker, '模型列表');
+  assert.match(await room.ui(`${modal}.innerText`), /新开一段对话[\s\S]*思考强度[\s\S]*超高[\s\S]*新开对话[\s\S]*接到已有的对话[\s\S]*随便聊聊[\s\S]*正忙着[\s\S]*没有名字的对话[\s\S]*自己发一次[\s\S]*继续 T2 · TK-/);
+  assert.deepEqual(await room.ui(`[...${picker}.options].map(option => option.text)`), ['Gemini Neon', 'Gemini Carbon', 'Gemini Helium', 'Gemini Hydrogen', 'Orchestrator (Neon)', 'Orchestrator (Carbon)', 'Claude Opus 5.5', 'Claude Sonnet 5.5']);
+  assert.equal(await room.ui(`${picker}.value`), 'gemini-4-neon');
   assert.equal(await room.ui(`document.activeElement.closest('.pt-modal button') === null`), true, '紧跟着的回车不会替玩家选');
   await room.fits('choose');
   await room.size(420, 860); await room.fits('choose-narrow'); await room.size(1280, 820);
+
+  app.modelFailure = { status: 401, data: { code: 'unauthenticated', message: 'unauthenticated: missing CSRF token' } };
+  await room.tap('.pt-placing .pt-btn', { text: '刷新模型' });
+  await room.until(`/unauthenticated/.test(${modal}.innerText)`, '认证失败给出原因');
+  assert.equal(await room.ui(`${picker} === null`), true, '失败时不展示旧的可用清单');
+  assert.match(await room.ui(`${modal}.innerText`), /随便聊聊[\s\S]*自己发一次/);
+  app.modelFailure = null;
+  await room.tap('.pt-placing .pt-btn', { text: '刷新模型' });
+  await room.until(picker, '刷新后恢复可选');
 
   await room.tap('.pt-placing .pt-mate', { text: '随便聊聊' });
   const first = await told(() => talk('随便聊聊'), 1);
@@ -59,8 +78,11 @@ test('第一句话问一次交给谁，选定之后每一幕都自己送到', as
 test('「故事」里看得见谁在写，能换模型、换对话', async () => {
   await room.tap('.pt-marks button', { text: '故事' });
   await room.until(`/随便聊聊[\\s\\S]*Gemini 4 Carbon High/.test(document.querySelector('.pt-talk')?.innerText)`, '谁在写');
-  await room.ui(`(() => { const pick = [...document.querySelectorAll('.pt-storyinfo .pt-pick')].find((item) => item.innerText.includes('下一幕用哪种模型')).querySelector('select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(pick, 'flash'); pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await room.until(`pt.desk.get().story.writer.want === 'flash'`, '记下想要的模型');
+  await choose('.pt-storyinfo', 'gemini-helium');
+  await room.until(`pt.desk.get().story.writer.want === 'gemini-helium-high'`, '换模型时保留支持的强度');
+  await room.tap('.pt-storyinfo .pt-efforts button', { text: '中' });
+  await room.until(`pt.desk.get().story.writer.want === 'gemini-helium-medium'`, '记下想要的模型和强度');
+  assert.equal(await room.ui('pt.desk.get().story.writer.missed'), '', '刚选的下一幕模型不能误报成已被宿主替换');
   await room.tap('.pt-storyinfo .pt-btn', { text: '换一段对话' });
   await room.until(asking, '换一段对话');
   assert.match(await room.ui(`${modal}.innerText`), /这段故事现在就在这里/);
@@ -73,29 +95,61 @@ test('「故事」里看得见谁在写，能换模型、换对话', async () =>
   await write(line);
 });
 
-test('新开一段对话：点一下就开，说好以后都这样，下一段故事就不再问', async () => {
+test('新开一段对话：选定具体模型与强度，说好以后都这样，下一段故事就不再问', async () => {
   await room.story('harbor');
   await say('我在岸边等。');
   await room.until(asking, '新故事问一次');
   const { size } = app.talks;
-  assert.match(await room.ui(`document.querySelector('.pt-placing .is-used').innerText`), /沿用 Gemini Helium Medium\s*上一次就是它写的/);
-  await room.tap('.pt-placing .pt-modes button', { text: 'Pro' });
+  await room.until(picker, '已读取上次主笔');
+  assert.match(await room.ui(`document.querySelector('.pt-placing .pt-model-info').innerText`), /沿用上次 · gemini-helium-medium/);
+  await choose('.pt-placing', 'gemini-pro-orchestrator');
+  assert.match(await room.ui(`${modal}.innerText`), /此模型由宿主控制/);
+  assert.equal(await room.ui(`document.querySelectorAll('.pt-placing .pt-efforts button').length`), 0);
+  const staged = await room.ui('pt.desk.get().story.staged.token');
+  app.modelCatalog.models['gemini-pro-orchestrator'].disabled = true;
+  await room.tap('.pt-placing .pt-btn', { text: '新开对话' });
+  await room.until(`/当前清单中没有 gemini-pro-orchestrator/.test(${modal}?.innerText)`, '确认时型号失效，重取当前清单');
+  assert.equal(app.talks.size, size);
+  assert.equal(await room.ui('pt.desk.get().story.staged.token'), staged);
+  assert.equal(await room.ui(`document.querySelector('.pt-placing .pt-model-picker .pt-btn:disabled')?.textContent`), '新开对话');
+  app.modelCatalog.models['gemini-pro-orchestrator'].disabled = false;
+  await choose('.pt-placing', 'gemini-4-neon');
+  await room.tap('.pt-placing .pt-efforts button', { text: '超高' });
+  assert.equal(app.talks.size, size, '试选不花额度');
+  assert.equal(await room.ui(`document.querySelector('.pt-placing .pt-model-info code').textContent`), 'gemini-4-neon-xhigh');
+  app.refuse = 'quota exhausted for this model';
+  await room.tap('.pt-placing .pt-btn', { text: '新开对话' });
+  await room.until(`/quota exhausted/.test(${modal}?.innerText)`, '首次创建被拒绝');
+  assert.equal(app.talks.size, size, '被拒绝不算已开');
+  app.refuse = '';
+  await room.tap('.pt-modal .pt-btn', { text: '再试一次' });
   await room.until(`!${modal} && pt.desk.get().story.writer?.heard`, '新对话收到了');
   assert.equal(app.talks.size, size + 1);
   const made = [...app.talks.values()].at(-1);
-  assert.deepEqual([made.title.startsWith('乐园书库 · '), made.project, made.environment, made.model, made.said.length], [true, 'proj-1', 'env-1', 'gemini-4-carbon-high', 1]);
-  assert.deepEqual(await room.ui(`pt.desk.get().library.prefs['ui.writer']`), { way: 'new', model: 'pro' });
+  assert.deepEqual([made.title.startsWith('乐园书库 · '), made.project, made.environment, made.model, made.said.length], [true, 'proj-1', 'env-1', 'gemini-4-neon-xhigh', 1]);
+  assert.deepEqual(await room.ui(`pt.desk.get().library.prefs['ui.writer']`), { way: 'new', model: 'gemini-4-neon-xhigh' });
   await write(made.said[0]);
 
   await room.story('harbor');
   await say('我把灯举高。');
   await room.until(`pt.desk.get().story.writer?.heard`, '这一段自己开好了');
   assert.equal(app.talks.size, size + 2);
+  assert.equal([...app.talks.values()].at(-1).model, 'gemini-4-neon-xhigh');
   assert.equal(await room.ui(`Boolean(${modal})`), false);
   await write([...app.talks.values()].at(-1).said[0]);
 
   // In the settings it can be taken back.
   await room.ui(`pt.desk.go({ at: 'settings' })`);
+  await room.until(`document.querySelector('.pt-model-picker code')?.textContent === 'gemini-4-neon-xhigh'`, '设置回显完整模型');
+  await room.ui(`pt.desk.pref('ui.writer', { way: 'new', model: 'flash' })`);
+  await room.until(`/旧设置/.test(document.querySelector('.pt-model-picker').innerText)`, '识别旧档位');
+  await choose('.pt-board', '');
+  assert.equal(await room.ui(`pt.desk.get().library.prefs['ui.writer'].model`), '', '旧档位可以直接切回沿用上次主笔');
+  await choose('.pt-board', 'claude-sonnet-5-5');
+  assert.deepEqual(await room.ui(`[...document.querySelectorAll('.pt-efforts button')].map(item => item.textContent)`), ['低', '中', '高']);
+  await room.tap('.pt-efforts button', { text: '中' });
+  await room.until(`pt.desk.get().library.prefs['ui.writer'].model === 'claude-sonnet-5-5-medium'`, '保存另一种模型和思考强度');
+  await room.fits('settings-model');
   await room.tap('.pt-modes button', { text: '第一句话时问我' });
   await room.until(`pt.desk.get().library.prefs['ui.writer'].way === 'ask'`, '改回问我');
   await room.fits('settings');
@@ -182,7 +236,7 @@ test('六套装帧里这几张卡片都看得清', async () => {
     for (const [card, open] of Object.entries(cards)) {
       await room.ui(`pt.desk.set({ phrase: null, trusting: false })`);
       await room.ui(open);
-      await room.until(card === '选对话' ? asking : modal, card);
+      await room.until(card === '选对话' ? picker : modal, card);
       faint.push(...(await room.faint()).map((item) => `${name} · ${card} ${item}`));
       if (card === '选对话') await room.shot(`choose-${look}`);
     }

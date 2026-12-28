@@ -136,7 +136,7 @@ function recorded(at: At, born: number, out: Entered) {
   const stored = at.story.memory.remember(born, notes.items.map((item) => ({ ...item, src: 'chat' })), { user: at.cast.user });
   if (stored.stored.length || stored.proposals.length) at.story.db.touch();
   const log = new Log(at.story, born);
-  at.courier.mark(events(at, out.rows, log.whole()), false);
+  at.courier.mark(events(at, out.rows, log.whole(), actor), false);
   at.touch();
   return [...out.refused, ...notes.errors, ...stored.notes];
 }
@@ -202,6 +202,8 @@ function pending(log: Log) {
   }
   return jobs;
 }
+
+export const recipient = (at: At) => pending(new Log(at.story, at.head))[0]?.viewer;
 
 export function brief(at: At): Brief | null {
   const log = new Log(at.story, at.head);
@@ -290,7 +292,6 @@ export async function tool(at: At, call: ModCall): Promise<Told> {
     const reasons = recorded(at, head, out);
     if (info && !out.refused.length) {
       for (const ref of info.ids) log.add({ kind: 'tended', who: info.perspective, ref, body: { upto: ref, world: info.world }, src: 'agent' });
-      if (story.head === head && pending(log).length) at.ring();
     }
     return { text: [`已记 ${out.rows.length} 条`, ...reasons].join('\n'), done: Boolean(info && !out.refused.length) };
   });

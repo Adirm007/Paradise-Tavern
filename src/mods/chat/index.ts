@@ -1,6 +1,6 @@
 import type { Mod } from '../../core/mods';
 import { adaptation } from './adapt';
-import { brief, contract, land, scene, search, tool } from './bridge';
+import { brief, contract, land, recipient, scene, search, tool } from './bridge';
 import { Log, TABLES } from './log';
 import { panel, status } from './panel';
 
@@ -11,5 +11,5 @@ export const chat: Mod = {
   mute: (at) => new Set(adaptation(at).rules),
   docs: contract, scene, land, tool, recall: search, panel, view: status,
   stamp: (at) => new Log(at.story, at.head).tick(),
-  aide: { title: '通讯', model: (at) => String(at.settings.model), brief },
+  aide: { title: '通讯', model: (at) => String(at.settings.model), recipient, brief },
 };

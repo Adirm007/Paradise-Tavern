@@ -6,6 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { isPlainObject, type Json } from '../shared/logic';
 import { choiceIn, readMod, wishMod, type ModSettings, type ModView, type ModWish, type StoryModView } from '../shared/mods';
 import { Backstage, createTask, type About, type Brief, type Told } from './backstage';
+import { aideKey } from './aides';
 import { castOf, type Cast } from './compose';
 import { Courier, type Doc } from './courier';
 import type { Handed, ParadiseEngine } from './engine';
@@ -29,8 +30,8 @@ export interface At {
   readonly staffed: boolean;
   /** Tells every open panel that something of the plugin's own has changed. The card's page hears nothing of it. */
   touch(): void;
-  /** Has the plugin's own agent called as soon as what is being written now is in place. It is told whatever `aide.brief` finds then. */
-  ring(): void;
+  /** Ask for a dispatch after this write. A delay coalesces rapid edits until the next dispatch. */
+  ring(delayMs?: number): void;
   /** Leaves work for whoever answers `rp_task`. It hangs on a scene, the present one unless another is named, and goes when that scene is removed. */
   ask(task: { title: string; prompts: { role: string; content: string }[]; key?: string; input?: Record<string, Json>; turn?: number }): number;
 }
@@ -64,6 +65,8 @@ export interface Mod {
     title: string;
     /** What there is to do, or nothing. Only looks: it may be asked again before anybody has read the answer. */
     brief(at: At): Brief | null;
+    /** A private audience needs its own conversation. Choose it before comparing already delivered documents. */
+    recipient?(at: At): string | undefined;
     /** The model for what there is to do now; empty for the one the story is written with. */
     model?(at: At): string;
     /** How many tokens a conversation may hold already and still be the better place for what there is to do now. */
@@ -100,6 +103,7 @@ function givenOf(value: unknown): Record<string, unknown> {
 
 export class ModDesk {
   private readonly logged = new Set<string>();
+  private readonly delayed = new Map<string, NodeJS.Timeout>();
   readonly backstage: Backstage;
   constructor(private readonly engine: ParadiseEngine, readonly list: readonly Mod[]) { this.backstage = new Backstage(engine, (story, id, courier, order) => this.bench(story, id, courier, order)); }
 
@@ -128,6 +132,12 @@ export class ModDesk {
 
   // -- Calling them ---------------------------------------------------------------------------
 
+  private cancelDelay(story: string, mod: string): void {
+    const key = aideKey(story, mod);
+    clearTimeout(this.delayed.get(key));
+    this.delayed.delete(key);
+  }
+
   private at(story: Story, pack: LoadedPack, head: number, mod: Mod, settings: ModSettings, courier?: Courier, about = ''): At {
     // Every time: a write that was taken back takes the tables back too.
     if (mod.tables) story.db.db.exec(mod.tables);
@@ -136,7 +146,15 @@ export class ModDesk {
     return {
       engine: this.engine, story, pack, cast: castOf(story, pack), settings, head, get courier() { return (held ??= new Courier(story.db, story.db.meta().epoch)); }, backstage: Boolean(courier && courier.epoch < 0), about, get staffed() { return backstage.bell.awake(); },
       touch: () => this.touch(story),
-      ring: () => { setImmediate(() => backstage.bell.ring(id, mod.id)); },
+      ring: (delayMs) => {
+        this.cancelDelay(id, mod.id);
+        if (!delayMs) { setImmediate(() => backstage.bell.ring(id, mod.id)); return; }
+        const key = aideKey(id, mod.id);
+        this.delayed.set(key, setTimeout(() => {
+          this.delayed.delete(key);
+          backstage.bell.ring(id, mod.id);
+        }, delayMs).unref());
+      },
       ask: (task) => {
         this.touch(story);
         const turn = task.turn ?? head;
@@ -201,7 +219,13 @@ export class ModDesk {
     return { mod, at: this.at(story, pack, order?.head ?? story.head, mod, settings, courier, order?.about) };
   }
   /** A plugin with an agent of its own, for whoever is about to call that agent. */
-  staff(story: Story, id: string): { mod: Mod; model: string } { const { mod, at } = this.bench(story, id); if (!mod.aide) throw new Refusal(`插件「${mod.title}」没有自己的对话`); return { mod, model: mod.aide.model?.(at) ?? '' }; }
+  staff(story: Story, id: string): { mod: Mod; model: string } {
+    const { mod, at } = this.bench(story, id);
+    if (!mod.aide) throw new Refusal(`插件「${mod.title}」没有自己的对话`);
+    // A manual dispatch or a follow-up can get here before the pending batch's timer.
+    this.cancelDelay(story.id, mod.id);
+    return { mod, model: mod.aide.model?.(at) ?? '' };
+  }
   /** The plugins at work here that keep an agent. */
   keeping(story: Story): string[] { if (!this.list.some((mod) => mod.aide)) return []; const on = this.on(story); return this.list.filter((mod) => mod.aide && on[mod.id]).map((mod) => mod.id); }
 

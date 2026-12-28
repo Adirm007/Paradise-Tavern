@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { before, describe, test } from 'node:test';
+import { LibraryDB } from '../src/core/library';
 import { Errands } from '../src/server/errands';
 import { Post } from '../src/server/post';
 import type { Carried, StagedView, WriterView } from '../src/shared/api';
@@ -80,6 +81,11 @@ test('慢回执不改钩子看到的送信时间，回执后去重，窗口结�
   class SlowPost extends Post {
     override get awake() { return true; }
     override async look() { return talk; }
+    // This test substitutes the internal Post interface to control delivery time.
+    override async models() {
+      const id = input.model;
+      return { defaultId: id, families: [{ id, name: id, defaultId: id, variants: [{ id, effort: '', label: '' }] }] };
+    }
     override async send() {
       seen.push(writers.of(story.id)!.sent);
       now += 100;
@@ -108,6 +114,120 @@ test('慢回执不改钩子看到的送信时间，回执后去重，窗口结�
   now += 2500;
   await send();
   assert.deepEqual(seen, [token, token, token]);
+});
+
+test('主笔模型取自宿主的对话清单，保留系列、强度和各自的默认值，刷新能反映权限变化', async () => {
+  const { wire, data } = await serve();
+  const host = new FakeHost({ data, dist, folder: tempDir('sidecar') });
+  holding.push(() => host.stop());
+  await assert.rejects(wire.app('writer.models', {}), /信使没有在岗/);
+  host.useModelCatalog();
+  await host.start();
+
+  const { defaultId, families } = await wire.app('writer.models', {});
+  assert.deepEqual(host.asked, ['GetAvailableModels {}']);
+  assert.equal(defaultId, 'gemini-4-neon-high');
+  assert.equal(families.length, 8);
+  assert.deepEqual(families.flatMap(family => family.variants.map(item => item.id)).sort(), [...host.models].sort());
+  assert.deepEqual(families[0], {
+    id: 'gemini-4-neon', name: 'Gemini Neon', defaultId,
+    variants: [
+      { id: 'gemini-4-neon-low', effort: 'low', label: 'Low' },
+      { id: 'gemini-4-neon-medium', effort: 'medium', label: 'Medium' },
+      { id: 'gemini-4-neon-high', effort: 'high', label: 'High' },
+      { id: 'gemini-4-neon-xhigh', effort: 'xhigh', label: 'Extra High' },
+    ],
+  });
+  assert.equal(families[1]!.defaultId, 'gemini-4-carbon-medium');
+  assert.deepEqual(families.find(family => family.id === 'gemini-pro-orchestrator')?.variants, [{ id: 'gemini-pro-orchestrator', effort: '', label: '' }]);
+
+  const { models, agentModelSorts } = host.modelCatalog;
+  models[defaultId]!.disabled = true;
+  models['gemini-4-neon-low']!.isInternal = true;
+  // Still in the registry and in supportedThinkingLevels, but no longer selectable by an agent.
+  const group = agentModelSorts[0]!.groups[0]!;
+  group.modelIds = group.modelIds.filter(id => id !== 'gemini-4-neon-medium');
+  const changed = await wire.app('writer.models', { refresh: true });
+  assert.equal(host.asked.at(-1), 'GetAvailableModels {"forceRefresh":true}');
+  assert.equal(changed.defaultId, '');
+  assert.equal(changed.families[0]!.defaultId, 'gemini-4-neon-xhigh');
+  assert.deepEqual(changed.families[0]!.variants, [{ id: 'gemini-4-neon-xhigh', effort: 'xhigh', label: 'Extra High' }]);
+
+  host.modelFailure = { status: 401, data: { code: 'unauthenticated', message: 'unauthenticated: missing CSRF token' } };
+  await assert.rejects(wire.app('writer.models', { refresh: true }), /unauthenticated: missing CSRF token/);
+  host.modelFailure = { status: 200, data: {} };
+  await assert.rejects(wire.app('writer.models', {}), /没有返回对话模型清单/);
+  host.modelFailure = null;
+  group.modelIds = [];
+  await assert.rejects(wire.app('writer.models', {}), /没有可用的对话模型/);
+  assert.equal(host.talks.size, 0, '查看或刷新模型不会创建对话');
+});
+
+test('换账号后旧型号失效时留住原口令重新选，不擅自改用另一款', async () => {
+  const { wire, data } = await serve();
+  const host = new FakeHost({ data, dist, folder: tempDir('sidecar') });
+  holding.push(() => host.stop());
+  host.useModelCatalog();
+  await host.start();
+  const { story } = await opened(wire, (await build('harbor')).dir);
+  const { token, turnNo } = await wire.app('act', { story, action: '举灯' });
+  const phrase = turnPhrase(turnNo, token);
+  const model = 'gemini-4-neon-xhigh';
+  const catalog = await wire.app('writer.models', {});
+  assert.ok(catalog.families.some(family => family.variants.some(item => item.id === model)));
+  await wire.app('pref', { key: 'ui.writer', value: { way: 'new', model } });
+  host.modelCatalog.models[model]!.disabled = true;
+  const held = kept(await wire.app('writer.send', { phrase, story }));
+  assert.equal(held.why, 'choose');
+  assert.match(held.text, /gemini-4-neon-xhigh/);
+  assert.equal(host.talks.size, 0);
+  assert.equal((await wire.app('sync', { story })).story!.staged?.token, token);
+  const explicit = kept(await wire.app('writer.send', { phrase, story, model, fresh: true }));
+  assert.equal(explicit.why, 'choose');
+  assert.match(explicit.text, /gemini-4-neon-xhigh/);
+  assert.equal(host.talks.size, 0, '明确选择或重试时也要核对这项强度仍可用');
+  assert.equal((await wire.app('sync', { story })).story!.staged?.token, token);
+  const next = 'claude-sonnet-5-5-medium';
+  assert.equal(done(await wire.app('writer.send', { phrase, story, model: next, fresh: true })).model, next);
+  const writer = (await wire.app('sync', { story })).story!.writer!;
+  assert.deepEqual([writer.model, writer.want, writer.heard], [next, next, true]);
+  assert.equal((await wire.app('writer.list', {})).lastModel, next);
+});
+
+test('上次主笔只跟随正文与续接回执，通讯模型不会抢占主笔', async () => {
+  const engine = await engineWith('harbor');
+  const { writers } = engine.library;
+  writers.meet('main-talk', 'TK-00000001', 'gemini-4-neon-high');
+  writers.meet('chat-talk', aidePhrase('chat', 's_123#1'), 'gemini-helium-medium');
+  assert.equal(writers.lastMain(), 'gemini-4-neon-high');
+  writers.meet('main-talk', 'RLY-ABCDEF', 'claude-sonnet-5-5-low');
+  assert.equal(writers.lastMain(), 'claude-sonnet-5-5-low');
+  writers.meet('main-talk', taskPhrase(7), 'gemini-helium-medium');
+  assert.equal(writers.lastMain(), 'claude-sonnet-5-5-low');
+});
+
+test('从旧回执接回上次主笔，同一对话改做推演后重启仍记得实际型号', () => {
+  const data = tempDir('writer-history');
+  const old = new LibraryDB(data);
+  try {
+    const insert = old.db.prepare('INSERT INTO hearings (conversation, phrase, model, at) VALUES (?, ?, ?, ?)');
+    const now = Date.now();
+    insert.run('old-talk', 'TK-00000001', 'gemini-4-carbon-high', now - 2);
+    insert.run('main-talk', 'TK-00000002', 'gemini-4-neon-xhigh', now - 1);
+    insert.run('chat-talk', aidePhrase('chat', 's_123#1'), 'gemini-helium-medium', now);
+  } finally { old.close(); }
+  const upgraded = new LibraryDB(data);
+  try {
+    upgraded.writers.meet('main-talk', taskPhrase(7), 'gemini-helium-medium');
+    assert.equal(upgraded.writers.lastMain(), 'gemini-4-neon-xhigh');
+  } finally { upgraded.close(); }
+  const reopened = new LibraryDB(data);
+  try {
+    assert.equal(reopened.writers.lastMain(), 'gemini-4-neon-xhigh');
+    reopened.writers.meet('main-talk', 'RLY-ABCDEF', 'claude-sonnet-5-5-low');
+    reopened.writers.meet('main-talk', digestPhrase('s_123'), 'gemini-helium-medium');
+    assert.equal(reopened.writers.lastMain(), 'claude-sonnet-5-5-low');
+  } finally { reopened.close(); }
 });
 
 describe('送信', () => {
