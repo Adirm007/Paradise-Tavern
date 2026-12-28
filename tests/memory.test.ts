@@ -115,6 +115,44 @@ describe('写入与更新', () => {
     assert.deepEqual(kinds, ['quest', 'quest', 'quest', 'quest', 'event', 'fact', 'event']);
   });
 
+  test('汉字紧贴 @幕号、分号与认知附注、无人知晓与多人关系都拆洗干净', async () => {
+    const { items } = readMemoryInput([
+      '事件：该伏笔于@56初次兑现，由@阿舟 记在账本里',
+      '秘密（知情：阿舟；沈砚怀疑；林越仅觉反常）：地窖钥匙藏在灯座下',
+      '秘密（知情：无人）：真正的信早已烧毁',
+    ].join('\n'));
+    assert.equal(items[0]!.text, '该伏笔于第 56 幕初次兑现，由阿舟 记在账本里');
+    assert.deepEqual(items[0]!.who, ['阿舟']);
+    assert.deepEqual(items[1]!.known_by, ['阿舟', '沈砚', '林越']);
+    assert.deepEqual(items[2]!.known_by, []);
+
+    const engine = await engineWith('letters');
+    const story = await newStory(engine, 'letters');
+    await play(engine, story, '一', {
+      prose: '。。。',
+      memory: [
+        '事件：该伏笔于@56初次兑现，由@阿舟 记在账本里',
+        '秘密（知情：阿舟；沈砚怀疑；林越仅觉反常）：地窖钥匙藏在灯座下',
+        '秘密（知情：无人）：真正的信早已烧毁',
+        '关系：阿舟、沈砚→局长：共同隐瞒',
+      ],
+    });
+    const graph = story.memory.graph(story.head);
+    const names = graph.nodes.map((node) => node.name).sort();
+    assert.ok(!names.some((name) => /56|怀疑|反常|无人|、|；/.test(name)), JSON.stringify(names));
+    assert.deepEqual(names, ['局长', '林越', '沈砚', '阿舟']);
+    const name = (id: number) => graph.nodes.find((node) => node.id === id)!.name;
+    assert.deepEqual(
+      graph.edges.filter((edge) => edge.told).map((edge) => `${name(edge.from)}→${name(edge.to)}:${edge.rel}`).sort(),
+      ['沈砚→局长:共同隐瞒', '阿舟→局长:共同隐瞒'],
+    );
+    const secrets = story.memory.items(story.head).filter((item) => item.kind === 'secret');
+    assert.deepEqual(secrets.find((item) => /地窖钥匙/.test(item.text))!.knowers.sort(), ['林越', '沈砚', '阿舟']);
+    const sealed = secrets.find((item) => /早已烧毁/.test(item.text))!;
+    assert.equal(sealed.vis, 'sealed');
+    assert.deepEqual(sealed.knowers, []);
+  });
+
   test('更新会取代旧条目，一次可以并掉几条；重复的不再记', async () => {
     const engine = await engineWith('letters');
     const story = await newStory(engine, 'letters');

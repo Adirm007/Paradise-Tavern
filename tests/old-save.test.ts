@@ -217,6 +217,24 @@ describe('小说体也认得出人', () => {
     assert.deepEqual(whoIn('怀山把伞递给沈遥。', people), ['顾怀山', '沈遥']);
   });
 
+  test('形容词、感官词与虚词结尾不会被当成人名；通读后会刷新导入时猜的在场名单', async () => {
+    const noisy = [
+      '她露出白皙的脸颊，白皙的手指轻敲桌面。她用余光瞥了一眼窗外，许是听错了，眼角余光又看了一眼。沈遥推开门。',
+      '白皙的肩头微微一颤，白皙的嘴唇抿紧。他借着余光望过去，许是风声太大。沈遥说：“进来吧。”',
+      '灯光照在白皙的手背上，白皙的脸庞泛起微红。她用余光盯着门缝，许是看花了。沈遥问：“谁在外面？”',
+      '白皙的指尖收拢，她眼角余光扫过楼梯，许是有人经过。沈遥转身关上门。',
+      '白皙的脸庞转向窗口，他顺着余光看向街角，许是雨停了。沈遥点头。',
+    ];
+    const people = peopleOf({ turns: noisy.map((text) => ({ text, speakers: [] })), user: '林越', char: '深夜来信！雨夜旧港的回响~' });
+    assert.deepEqual(people.names, ['林越', '沈遥']);
+    const { engine, story } = await bring('letters', log({}, them('开场。'), ...noisy.flatMap((text, index) => [me(`第 ${index + 1} 步`), them(text)])));
+    const firstTurn = line(story)[1]!;
+    story.setScene(firstTurn.id, { ...firstTurn.scene, present: ['余光', '白皙', '沈遥'] });
+    await readThrough(engine, { story: story.id, way: 'whole' });
+    await readThrough(engine, { story: story.id, part: 1, memory: '@2\n- 事件：@沈遥 推开门招呼林越\n- 人物：@沈遥 守门人' });
+    assert.deepEqual(line(story)[1]!.scene.present, ['沈遥']);
+  });
+
   test('没有任何小结的小说体旧档：在场的人、每一幕要紧的句子都记得', async () => {
     const { story, report } = await bring('letters', log({}, them('开场。'), ...novel.flatMap((text, index) => [me(`第 ${index} 步`), them(text)])));
     assert.equal(report.memory.standIns, 6);

@@ -53,18 +53,28 @@ const LABELLED = /^\s*[\[【〔]\s*([\p{L}\p{N}_ ·-]{1,14}?)\s*[:：=]\s*([^\]�
 const WHEREABOUTS = /地点|场景|舞台|时间|日期|时刻|时段|位置|所在|章|回目|标题|^第|^(?:scene|place|location|time|date|chapter|title)$/i;
 const LONE = /^(?:\[[^\[\]\n]{1,120}\]|【[^【】\n]{1,120}】|<[^<>\n]{1,120}>|\{{1,2}[^{}\n]{1,120}\}{1,2}|「?(?:img|image|图片?)[:：][^\n]{1,120})$/iu;
 
-const SPEAKS = /^(.+?)((?:低声|轻声|小声|大声|沉声|冷声|柔声|高声|厉声|颤声|哑声|笑着|苦笑着?|冷冷地?|淡淡地?|缓缓地?|忽然|突然|继续|接着|随即|又|才|也|便|就)*)(?:说道?|(?<![莫不无])问道?|答道?|喊道?|叫道|笑道|叹道|回道|应道|念道|写道|回答|反问|追问|补充|开口|低语|嘟囔|喃喃)$/u;
+const SPEAKS = /^(.+?)((?:低声|轻声|小声|大声|沉声|冷声|柔声|高声|厉声|颤声|哑声|笑着|苦笑着?|冷冷地?|淡淡地?|缓缓地?|忽然|突然|继续|接着|随即|又|才|也|便|就)*)(?:说道?|(?<![莫不无])问道?|答道?|喊道?|叫道|笑道|叹道|回道|应道|念道|写道|回答|反问|追问|补充|开口|低语|嘟囔|喃喃|嘀咕|制止|打断|插嘴|感叹|怒斥|斥道|喝道|讥讽|调侃|冷笑|轻笑|苦笑|嗤笑|哼道|叫嚷|抱怨|解释|提醒|嘱咐|劝道|威胁|叮嘱|宣言|宣布|总结)$/u;
 /** A sentence of the story that happens to run into a quotation: "on the door stood written: …", "he said: …". */
-const SENTENCE = /[写刻印画标]着$|(?:显示着?|传来|响起|浮现出?)$|^(?:你|我|他|她|它|祂|对方|有人|谁)们?$|[的着了]|[上里中]$/;
+const SENTENCE = /[写刻印画标]着$|(?:显示着?|传来|响起|浮现出?|飘来|出声)$|^(?:你|我|他|她|它|祂|对方|有人|谁|大家|众人|旁人)们?$|[的着了]|[上里中]$/;
+/** Narrative clause patterns that never belong inside a bare speaker label before a colon without harming real names (e.g. 彼得, 和也, 向晚). */
+const NARRATIVE_CLAUSE = /^(?:你|我|他|她|它|祂|咱|您|对方|有人|众人|大家|旁人)(?:们)?(?:$|在|从|把|将|向|对|给|也|便|就|却|又|还|正|已|才|刚|忽|突|缓|轻|低|冷|微|笑|皱|抬|转|站|坐|走|看|望|听|补|拿|握|伸|点|摇|叹|说|问|答|是|有|不|没)|(?:皱起?|眯起?|睁开?|抬起?|低下?|垂下?|伸出?|挥了?|转过?|转身|起身|站起|坐下|走来|走去|跑来|跑去|补写|飘来|传来|响起|浮现|出声|打断|制止|嘀咕|一[声句行番下阵])|的.*(?:也|便|就|却|又|还|正|已|着|了|在|把|将|被)/;
 /** Whoever a line says is speaking, and in what manner; null when what stands before the colon is no name. */
 function speakerIn(label: string): { who: string; mood?: string } | null {
   const name = label.trim();
   const told = SPEAKS.exec(name);
-  if (!told) return /[写刻印画标]着$|(?:显示着?|传来|响起|浮现出?)$/.test(name) ? null : { who: name };
+  if (!told) {
+    if (!name || /[写刻印画标]着$|(?:显示着?|传来|响起|浮现出?|飘来|出声)$/.test(name) || NARRATIVE_CLAUSE.test(name)) return null;
+    if (/[着了]/.test(name) && name.length > 4) return null;
+    if (/\p{Script=Han}/u.test(name) && name.length > 10) return null;
+    return { who: name };
+  }
   const [who, mood] = [told[1]!.trim(), told[2]!.replace(/地$/, '')];
   // A name may well end like a verb does; one character before it is hardly a sentence.
-  if (who.length < 2 && !/说道?$/.test(name)) return { who: name };
-  return who.length > 12 || SENTENCE.test(who) ? null : { who, ...(mood ? { mood } : {}) };
+  if (who.length < 2 && !/说道?$/.test(name)) {
+    if (SENTENCE.test(name) || NARRATIVE_CLAUSE.test(name)) return null;
+    return { who: name };
+  }
+  return who.length > 12 || SENTENCE.test(who) || NARRATIVE_CLAUSE.test(who) ? null : { who, ...(mood ? { mood } : {}) };
 }
 interface Said { who: string; mood: string | undefined; spoken: string }
 function saidIn(line: string): Said | null {

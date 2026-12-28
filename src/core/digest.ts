@@ -190,6 +190,22 @@ export function takeSitting(story: Story, digest: Digest, part: number, value: u
       notes.push(...memory.remember(turn.id, items.filter((item) => item.kind !== 'arc').map((item) => ({ ...item, src: closing ? 'closing' : 'digest' })), { place: turn.scene.place, time: turn.scene.time, user }).notes);
       for (const item of items) kinds[item.kind] = (kinds[item.kind] ?? 0) + 1;
     }
+    // Replace heuristic import-time `present` guesses with the actual people confirmed by reading these turns.
+    if (!closing && digest.way === 'whole') {
+      for (const [turn, items] of groups) {
+        if (!turn.info.imported || !items.some((item) => item.kind === 'event')) continue;
+        const graph = memory.graph(turn.id);
+        const byId = new Map(graph.nodes.map((node) => [node.id, node]));
+        const personNames = new Set(graph.nodes.filter((node) => node.kind === '人物' || node.kind === 'person').map((node) => node.name));
+        const speakers = turn.blocks.flatMap((block) => (block.t === 'say' && block.who ? [memory.called(turn.id, block.who)] : []));
+        const mentioned = memory.items(turn.id)
+          .filter((item) => item.turn === turn.id && item.src === 'digest' && item.kind !== 'arc' && item.vis === 'open')
+          .flatMap((item) => item.who)
+          .filter((name) => personNames.has(name) || !byId.size);
+        const present = [...new Set([...speakers, ...mentioned])].filter((name) => name && name !== user);
+        story.setScene(turn.id, { ...turn.scene, present });
+      }
+    }
     // The last chapter speaks for the sitting as a whole.
     if (chapters.length && !closing) chapters.at(-1)!.turn = last;
     let from = (own[0] ?? line[0]!).depth;

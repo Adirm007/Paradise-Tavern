@@ -38,7 +38,9 @@ export function status(at: At) {
 function snapshot(at: At) {
   const { phone, rooms, local, asks, news, log } = inbox(at);
   const art = at.engine.art.index(at.pack).list;
-  const contacts = new Set([at.cast.char, ...phone.offers, ...at.story.memory.graph(at.head).nodes.filter((n) => n.kind === '人物').map((n) => n.name), ...at.story.turn(at.head)?.scene.present ?? []]);
+  const nodes = at.story.memory.graph(at.head).nodes.filter((n) => n.kind === '人物' || n.kind === 'person').map((n) => n.name);
+  const titleLike = !at.cast.char || at.cast.char.length > 14 || /[！!？?～~：《》「」『』【】\n]/.test(at.cast.char);
+  const contacts = new Set([...(titleLike && nodes.length ? [] : [at.cast.char]), ...phone.offers, ...nodes, ...at.story.turn(at.head)?.scene.present ?? []]);
   const names = [...contacts].filter((n) => n && n !== at.cast.user && !phone.people.get(n)?.friend);
   const fav = local.fav.flatMap((id) => {
     const found = phone.lines.get(id);

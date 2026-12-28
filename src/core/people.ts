@@ -22,11 +22,40 @@ export interface PeopleRequest {
 const NOBODY = /^(?:你|我|他|她|它|祂|咱|您|谁|大家|众人|所有人|全员|两人|二人|三人|旁白|叙述|系统|提示|广播|声音|画外音|路人|某人|未知|不明|玩家|用户|主角|角色|人物|无|暂无|[?？]+|user|char|system|narrator|unknown|none|you|me|he|she|they)[们]?$/i;
 /** Kinds of people. A label that ends in one describes somebody whose name is not known yet. */
 const KIND = /(?:\p{Script=Han}{1,2}[者主]|少女|少年|女孩|男孩|女生|男生|女人|男人|女子|男子|女性|男性|妇人|老人|青年|孩子|小孩|修女|神父|主人|老师|教师|学生|同学|老板|店员|士兵|骑士|侍女|女仆|管家|医生|护士|警察|司机|敌人|来人|客人|旅人|村民|守卫|卫兵|队长|会长|王子|国王|女王|皇帝|身影|人影|声音?)$/u;
+/** Predicates an active human subject performs; excludes "adjective + 的 + body part" so words like 白皙 never score as people. */
+const VERB_ACTS = '(?:说|道|问|答|喊|叫|笑|哭|看|望|盯|瞥|瞪|听|想|点了?点?头|摇|抬|低|垂|转|走|跑|站|坐|躺|跪|蹲|伸|握|抓|拿|推|拉|递|皱|眯|睁|眨|咬|叹|沉默|开口|轻声|小声|低声|微微|愣|怔)';
 /** What people do and places do not. */
-const ACTS = '(?:说|道|问|答|喊|叫|笑|哭|看|望|盯|瞥|瞪|听|想|点了?点?头|摇|抬|低|垂|转|走|跑|站|坐|躺|跪|蹲|伸|握|抓|拿|皱|眯|睁|眨|咬|叹|沉默|开口|轻声|小声|低声|微微|愣|怔|的(?:声音|手|目光|脸|眼|肩|嘴|唇|视线|表情|语气|指尖))';
+const ACTS = `(?:${VERB_ACTS}|的(?:声音|手|目光|脸|眼|肩|嘴|唇|视线|表情|语气|指尖))`;
 /** What may follow a name of one character without making another word of it. */
 const FOLLOWS = /^(?:$|[^\p{L}\p{N}]|[的在和与说道问答笑看望把将对向被也却则便就又还没不从跟给让是点抬低转走站坐伸握同先正已想听拿摇])/u;
 const SURNAME = '赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦许何吕施张孔曹严华金魏陶姜戚谢邹喻苏潘葛范彭郎鲁韦昌马苗凤方俞任袁柳史唐费薛雷贺倪汤罗毕郝邬安常乐于傅齐康伍余元顾孟黄穆萧尹姚邵汪祁毛米贝戴宋庞熊纪舒屈项祝董梁杜阮蓝季贾江颜郭梅林钟徐邱骆高夏蔡田胡霍虞万柯管卢莫房裘缪解应宗丁宣邓洪包左石崔吉龚程陆荀惠封靳松段侯宁甘厉祖武刘景龙叶幸司黎白蒲卓蔺屠蒙池乔闻党翟谭贡姬申冉桑桂牛寿尚温庄晏柴瞿阎慕连习容向古易廖耿寇广沃关隆师聂晁敖冷简饶曾沙丰关荆游权盖益桓岳商墨裴凌楚';
+/** Function characters that never end a guessed 2-character Chinese personal name (e.g. 许是, 若是, 方才). */
+const FUNCTION_END = /[是的着了过在把将被让给向往从与和及或但若如不没无非未莫别么吗呢吧啊]$/;
+/** Common adjectives, sensory nouns, adverbs and scene words that start with a surname character. */
+const NOT_A_NAME = new Set([
+  '白皙', '白嫩', '白净', '白昼', '白天', '白日', '白色', '白发', '白光', '白雾', '白纸', '白衣', '苍白', '雪白', '洁白',
+  '金色', '金发', '金光', '金黄', '金属', '蓝色', '蓝发', '蓝光', '蓝天', '黄色', '黄发', '黄昏', '乌黑', '墨黑', '墨绿',
+  '余光', '余温', '余韵', '余晖', '余波', '余悸', '余地', '余力', '余生', '余角', '其余',
+  '许是', '许多', '许久', '或许', '也许', '不许', '方才', '刚才', '方向', '方式', '方法', '方面', '方便',
+  '高大', '高挑', '高亮', '高处', '高空', '高温', '高声', '高度', '常客', '常人', '常常', '常规', '常温', '常年', '平常', '寻常', '日常', '正常', '异常',
+  '安稳', '安静', '安心', '安全', '安排', '安慰', '安然', '平静', '冷静', '冷漠', '冷淡', '冷笑', '冷声', '冷风', '冷气', '冷清',
+  '温和', '温柔', '温暖', '温度', '温热', '温润', '明显', '明白', '明亮', '明日', '明天', '明早', '昨晚', '昨夜', '今晚', '今夜',
+  '万一', '万分', '万元', '千万', '周围', '周遭', '周边', '四周', '周末', '周一', '周二', '周三', '周四', '周五', '周六', '周日',
+  '视线', '目光', '眼神', '神色', '脸色', '表情', '语气', '声音', '身影', '背影', '脚步', '气息', '空气', '气氛', '氛围', '天气',
+  '片刻', '半晌', '良久', '须臾', '瞬间', '刹那', '顿时', '立刻', '马上', '忽然', '突然', '随即', '旋即', '随后', '接着', '然后',
+  '微微', '轻轻', '缓缓', '慢慢', '悄悄', '默默', '淡淡', '静静', '暗自', '连忙', '急忙', '赶紧', '赶忙', '仔细', '认真',
+  '其实', '本来', '原本', '原来', '当然', '自然', '果然', '显然', '居然', '竟然', '似乎', '仿佛', '好像', '大概', '大约',
+  '眼前', '面前', '身旁', '身边', '身后', '身前', '耳畔', '耳边', '指尖', '掌心', '脸颊', '眉眼', '眉头', '嘴角', '唇角', '眼角', '眼底', '眼中', '眼里',
+  '心里', '心中', '心想', '心头', '心底', '脑海', '手里', '手中', '脚下', '脚边', '桌上', '桌边', '窗外', '窗边', '门外', '门内', '墙角', '角落',
+  '上方', '下方', '前方', '后方', '左侧', '右侧', '附近', '顺便', '顺手', '顺势', '趁机', '故意', '刻意', '偏偏', '刚好', '正好', '恰好',
+  '依然', '依旧', '仍然', '已经', '曾经', '一直', '一向', '从来', '从未', '必须', '务必', '应该', '应当', '可能', '紧张', '慌张', '惊讶', '诧异', '疑惑', '困惑', '无奈',
+  '众人', '大家', '旁人', '路人', '某人', '有人', '无人', '人人', '双方', '彼此', '各自', '另外', '此外',
+]);
+/** Preceding modifiers/instruments typical of nouns or adjectives ("用余光", "眼角余光", "一丝白皙") rather than a named person. */
+const MODIFIED_BEFORE = /(?:[的用着了]|眼角|一丝|一抹|几分|一片|显得|露出|泛起|透着|带着|借着?|顺着?|略显|稍显|十分|极为|颇为|细腻|微红)$/;
+
+/** Whether a card's top-level name looks like a work title rather than a character name. */
+export const looksLikeTitle = (name: string): boolean => !name || name.length > 14 || /[！!？?～~：《》「」『』【】\n]/.test(name);
 
 /** "That soldier", "the one maid": a word that keeps being pointed at names a kind of person rather than a person. */
 function generic(text: string, word: string): boolean {
@@ -35,6 +64,14 @@ function generic(text: string, word: string): boolean {
   let [all, pointed] = [0, 0];
   for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + word.length)) { all += 1; if (signs.test(text[at - 1] ?? '')) pointed += 1; }
   return all >= 4 && pointed / all >= 0.2;
+}
+function modifiedOften(text: string, word: string): boolean {
+  let [all, mod] = [0, 0];
+  for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + word.length)) {
+    all += 1;
+    if (MODIFIED_BEFORE.test(text.slice(Math.max(0, at - 3), at))) mod += 1;
+  }
+  return all >= 3 && mod / all >= 0.35;
 }
 const count = (text: string, word: string): number => { let found = 0; for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + word.length)) found += 1; return found; };
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -50,10 +87,11 @@ function fromNovel(text: string): string[] {
   const out: string[] = [];
   for (const [name, times] of [...seen].sort((a, b) => b[0].length - a[0].length || b[1] - a[1])) {
     if (times < 3 || out.some((other) => other.startsWith(name))) continue;
+    if (NOT_A_NAME.has(name) || (name.length === 2 && FUNCTION_END.test(name)) || modifiedOften(text, name)) continue;
     const all = count(text, name);
-    const acts = [...text.matchAll(new RegExp(`${escape(name)}${ACTS}`, 'gu'))].length;
-    // A longer slice is the name only when the shorter one hardly ever stands without it.
-    if (all < 5 || acts < 2 || acts / all < 0.12 || (name.length === 3 && all < count(text, name.slice(0, 2)) * 0.7)) continue;
+    const verbMatches = [...text.matchAll(new RegExp(`${escape(name)}(?:${VERB_ACTS})`, 'gu'))];
+    // A real character performs active verbs as a subject, never just "adjective + 的 + body part".
+    if (all < 5 || verbMatches.length < 2 || verbMatches.length / all < 0.12 || (name.length === 3 && all < count(text, name.slice(0, 2)) * 0.7)) continue;
     out.push(name);
   }
   return out;

@@ -86,20 +86,35 @@ const ARC_SIZE = 20;
 
 const clean = (text: unknown): string => String(text ?? '').replace(/\s+/g, ' ').trim();
 const list = (value: unknown): string[] => (Array.isArray(value) ? value : value === undefined || value === null || value === '' ? [] : String(value).split(/[,，、/]/)).map(clean).filter(Boolean);
+const BLANK_KNOWER = /^(?:无|无人|无人知晓|封存|秘密|保密|仅当事人|当事人|旁白|系统|未知|不明|none|nobody|sealed)$/i;
+const KNOWER_NOTE = /^(?<name>.{2,}?)(?:仅觉反常|暗中察觉|有所察觉|心存怀疑|略有怀疑|暗自怀疑|半信半疑|隐约觉察|略知一二|仅知部分|仅知其一|不知全貌|及其同伙|及同伙|等人|怀疑|存疑|察觉|猜疑|猜测|推测)$/;
+/** Cleans person/entity names from `who` or `known_by`, splitting semicolons/commas and stripping epistemic notes. */
+function cleanEntityName(raw: string): string {
+  let name = clean(raw).replace(/^@+/, '').replace(/\s*[（(][^）)]*[）)]\s*$/, '').trim();
+  const note = KNOWER_NOTE.exec(name);
+  if (note?.groups?.name) name = note.groups.name.trim();
+  if (!name || name.length > 24 || BLANK_KNOWER.test(name) || /^\d+$/.test(name) || /[。！？!?\n]/.test(name)) return '';
+  return name;
+}
+function nameList(value: unknown): string[] {
+  const raw = Array.isArray(value) ? value.map(clean) : value === undefined || value === null || value === '' ? [] : [String(value)];
+  const parts = raw.flatMap((entry) => entry.split(/[,，、/；;]+|\s+(?:和|与|及|and)\s+/i));
+  return [...new Set(parts.map(cleanEntityName).filter(Boolean))];
+}
 const nameKey = (name: string): string => normalize(name).replace(/[\s·・•.\-—_'’"“”「」]/g, '').replace(/(?:先生|小姐|女士|大人|殿下|阁下|同学|老师|前辈)$/u, '') || normalize(name);
 
 function parseLine(source: string): MemoryInput | null {
   const match = /^\s*(?:[-*]\s*)?([\u4e00-\u9fff]{2})(!|！|√)?\s*(?:>\s*#?(\d+(?:\s*,\s*#?\d+)*))?\s*(?:[（(]\s*知情\s*[:：]?\s*([^）)]*)[）)])?\s*[:：]\s*([\s\S]+)$/.exec(source);
   const kind = match ? KIND_BY_LABEL[match[1]!] : undefined;
-  // `@12` is a scene, `@阿舟` somebody in it.
-  const body = (match && kind ? match[5]! : source).replace(/@(\d+)(?![\p{L}\p{N}])/gu, '第 $1 幕');
-  const who = [...body.matchAll(/@([\p{L}\p{N}·・-]+)/gu)].map((item) => item[1]!);
-  const input: MemoryInput = { kind: kind ?? 'event', text: clean(body.replace(/@([\p{L}\p{N}·・-]+)/gu, '$1')), ...(who.length ? { who } : {}) };
+  // `@12` or `于@56初次兑现` is a scene number, `@阿舟` is somebody in it (never starting with a digit or inside an email).
+  const body = (match && kind ? match[5]! : source).replace(/(?<![A-Za-z0-9])@(\d+)(?![\dA-Za-z])/gu, '第 $1 幕');
+  const who = nameList([...body.matchAll(/(?<![A-Za-z0-9])@(?!\d)([\p{L}\p{N}·・-]+)/gu)].map((item) => item[1]!));
+  const input: MemoryInput = { kind: kind ?? 'event', text: clean(body.replace(/(?<![A-Za-z0-9])@(?!\d)([\p{L}\p{N}·・-]+)/gu, '$1')), ...(who.length ? { who } : {}) };
   // A line without a label it knows is still something that happened; the names in it count all the same.
   if (!match || !kind) return source.trim().length >= 4 ? input : null;
   if (match[2]) input.done = true;
   if (match[3]) input.replaces = match[3].split(',').map((item) => Number(item.replace(/\D/g, '')));
-  if (match[4] !== undefined) input.known_by = list(match[4]);
+  if (match[4] !== undefined) input.known_by = nameList(match[4]);
   return input;
 }
 
@@ -116,7 +131,7 @@ export function readMemoryInput(value: unknown): { items: MemoryInput[]; errors:
     if (!kind) { errors.push(`未知种类 ${clean(row.kind) || '（空）'}，可用：${Object.keys(KIND_LABEL).join(' / ')}`); continue; }
     if (!text) { errors.push(`${KIND_LABEL[kind]}缺少内容`); continue; }
     const numbers = (input: unknown) => (Array.isArray(input) ? input : input === undefined || input === null ? [] : [input]).map((item) => Number(String(item).replace(/\D/g, ''))).filter((item) => item > 0);
-    items.push({ kind, text, who: list(row.who), place: clean(row.place), time: clean(row.time), quote: clean(row.quote), weight: Math.min(5, Math.max(1, Math.round(Number(row.weight ?? 3)) || 3)), ...(row.known_by !== undefined ? { known_by: list(row.known_by) } : {}), replaces: numbers(row.replaces), done: row.done === true, rel: clean(row.rel), tags: list(row.tags), parts: numbers(row.parts), facet: clean(row.facet) });
+    items.push({ kind, text, who: nameList(row.who), place: clean(row.place), time: clean(row.time), quote: clean(row.quote), weight: Math.min(5, Math.max(1, Math.round(Number(row.weight ?? 3)) || 3)), ...(row.known_by !== undefined ? { known_by: nameList(row.known_by) } : {}), replaces: numbers(row.replaces), done: row.done === true, rel: clean(row.rel), tags: list(row.tags), parts: numbers(row.parts), facet: clean(row.facet) });
   }
   return { items, errors };
 }
@@ -398,7 +413,7 @@ export class MemoryStore {
         if (input.kind === 'alias' && !input.known_by) { this.addAlias(head, turn, input, report.notes); this.forget(); continue; }
         if (input.kind === 'relation') { this.addRelation(head, turn, input, report.notes); this.forget(); continue; }
         const grams = new Set(tokenize(input.text));
-        const people = [...new Set([...(input.who ?? []), ...(input.who?.length ? [] : this.mentions(head, `${input.text} ${input.quote ?? ''}`).map((item) => item.name))])];
+        const people = [...new Set([...nameList(input.who), ...(input.who?.length ? [] : this.mentions(head, `${input.text} ${input.quote ?? ''}`).map((item) => item.name))])];
         const ids = people.map((name) => this.entity(head, turn, name, input.kind === 'item' && people.length === 1 ? '物品' : input.kind === 'place' && people.length === 1 ? '地点' : '人物'));
         const linked = (input.replaces ?? []).map(id => this.current(view, id));
         const missing = linked.includes(null);
@@ -418,10 +433,11 @@ export class MemoryStore {
         }
         const sources = [...(replaces ? [replaces] : []), ...rest, ...(input.kind === 'arc' ? input.parts ?? [] : [])]
           .map(id => view.items.get(id)).filter((m): m is MemoryItem => !!m);
+        const knownBy = input.known_by !== undefined ? nameList(input.known_by) : undefined;
         const audience: Audience = {
-          vis: input.known_by ? (input.known_by.length ? 'limited' : 'sealed') :
+          vis: knownBy ? (knownBy.length ? 'limited' : 'sealed') :
             input.kind === 'secret' && !sources.some(m => m.vis !== 'open') ? 'sealed' : 'open',
-          knowers: [...new Set(input.known_by ?? [])],
+          knowers: [...new Set(knownBy ?? [])],
         };
         for (const source of sources) intersect(audience, source);
         if (missing) { audience.vis = 'sealed'; audience.knowers = []; }
@@ -484,15 +500,21 @@ export class MemoryStore {
     const arrow = /^(.+?)\s*[-—=]+\s*[\[［(（]?([^\]］)）>→]+?)[\]］)）]?\s*[-—=]*[>→]\s*(.+)$/.exec(input.text);
     const spoken = /^(.{1,24}?)\s*(?:→|->|对|与|和)\s*(.{1,24}?)\s*[:：,，]\s*(.+)$/.exec(input.text);
     if (arrow && (!from || !to)) { from = clean(arrow[1]); rel = clean(arrow[2]); to = clean(arrow[3]); } else if (spoken && !input.rel) { from = clean(spoken[1]); to = clean(spoken[2]); rel = clean(spoken[3]); }
-    if (!from || !to) { notes.push('关系需要两个人：who: [甲, 乙]，rel 写甲对乙的关系'); return; }
-    const src = this.entity(head, turn, from);
-    const dst = this.entity(head, turn, to);
-    const previous = this.load(head).edges.filter((edge) => edge.src === src && edge.dst === dst);
+    const froms = nameList(from);
+    const tos = nameList(to);
+    if (!froms.length || !tos.length) { notes.push('关系需要两个人：who: [甲, 乙]，rel 写甲对乙的关系'); return; }
     const note = input.rel && input.text !== input.rel ? input.text : '';
-    const vis = input.known_by ? JSON.stringify([...new Set(input.known_by)].sort()) : previous.at(-1)?.vis ?? 'open';
-    const old = previous.filter(edge => edge.vis === vis).at(-1);
-    if (old && old.rel === rel && old.note === note && old.vis === vis) return;
-    this.store.run('INSERT INTO edges (src, rel, dst, weight, supersedes, born_turn, note, vis) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', src, rel, dst, Math.min(1, (input.weight ?? 3) / 5), old?.id ?? null, turn, note, vis);
+    const known = input.known_by !== undefined ? nameList(input.known_by) : undefined;
+    for (const a of froms) for (const b of tos) {
+      if (nameKey(a) === nameKey(b)) continue;
+      const src = this.entity(head, turn, a);
+      const dst = this.entity(head, turn, b);
+      const previous = this.load(head).edges.filter((edge) => edge.src === src && edge.dst === dst);
+      const vis = known ? JSON.stringify([...new Set(known)].sort()) : previous.at(-1)?.vis ?? 'open';
+      const old = previous.filter(edge => edge.vis === vis).at(-1);
+      if (old && old.rel === rel && old.note === note && old.vis === vis) continue;
+      this.store.run('INSERT INTO edges (src, rel, dst, weight, supersedes, born_turn, note, vis) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', src, rel, dst, Math.min(1, (input.weight ?? 3) / 5), old?.id ?? null, turn, note, vis);
+    }
   }
 
   /** Raw text stays searchable forever, so nothing depends on how well a turn was summarised. */

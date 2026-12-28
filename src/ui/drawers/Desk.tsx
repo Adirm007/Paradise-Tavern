@@ -16,17 +16,49 @@ import { redact } from '../../sandbox/diagnostics';
 import { desk, effectiveOf, useDesk } from '../store/desk';
 import { ago, clip, count, sceneOf, when, words } from '../store/text';
 
+const looksLikeTitle = (name: string): boolean => !name || name.length > 14 || /[！!？?～~：《》「」『』【】\n]/.test(name);
+
 export function CastDrawer() {
   const story = useDesk((state) => state.story!);
   const older = useDesk((state) => state.older);
   const { value } = useAsync(() => desk.call('memory', { story: story.id }), [story.id, story.rev]);
+  const personNodes = (value?.graph.nodes ?? []).filter((item) => item.kind === '人物' || item.kind === 'person');
+  const canonical = new Map<string, string>();
+  const usesOf = new Map<string, number>();
+  for (const node of personNodes) {
+    canonical.set(node.name, node.name);
+    usesOf.set(node.name, node.uses);
+    for (const alias of node.aliases) canonical.set(alias, node.name);
+  }
+  const resolve = (name: string) => canonical.get(name) ?? name;
   const said = new Map<string, { lines: number; last: number }>();
-  for (const turn of [...older, ...story.turns]) { for (const block of turn.blocks) if (block.who) { const held = said.get(block.who) ?? { lines: 0, last: 0 }; said.set(block.who, { lines: held.lines + 1, last: turn.depth }); } for (const name of turn.scene.present ?? []) if (!said.has(name)) said.set(name, { lines: 0, last: turn.depth }); }
-  const people = [...new Set([story.char, ...[...said].sort((a, b) => b[1].lines - a[1].lines).map(([name]) => name), ...(value?.graph.nodes ?? []).filter((item) => item.kind === 'person').map((item) => item.name)])].filter((name) => name && name !== story.user);
-  const here = new Set(story.turns.at(-1)?.scene.present ?? []);
+  for (const turn of [...older, ...story.turns]) {
+    for (const block of turn.blocks) if (block.who) {
+      const name = resolve(block.who);
+      const held = said.get(name) ?? { lines: 0, last: 0 };
+      said.set(name, { lines: held.lines + 1, last: turn.depth });
+    }
+    for (const raw of turn.scene.present ?? []) {
+      const name = resolve(raw);
+      if (!said.has(name)) said.set(name, { lines: 0, last: turn.depth });
+    }
+  }
+  const here = new Set((story.turns.at(-1)?.scene.present ?? []).map(resolve));
+  const includeChar = Boolean(story.char) && (!looksLikeTitle(story.char) || said.has(resolve(story.char)) || canonical.has(story.char) || (!personNodes.length && !said.size));
+  const candidates = [...new Set([
+    ...(includeChar ? [resolve(story.char)] : []),
+    ...said.keys(),
+    ...personNodes.map((item) => item.name),
+  ])].filter((name) => name && name !== story.user);
+  const people = candidates.sort((a, b) =>
+    Number(here.has(b)) - Number(here.has(a)) ||
+    (said.get(b)?.lines ?? 0) - (said.get(a)?.lines ?? 0) ||
+    (usesOf.get(b) ?? 0) - (usesOf.get(a) ?? 0) ||
+    Number(includeChar && b === resolve(story.char)) - Number(includeChar && a === resolve(story.char))
+  );
   const ties = (name: string) => { const nodes = value?.graph.nodes ?? []; const id = nodes.find((item) => item.name === name || item.aliases.includes(name))?.id; const at = new Map(nodes.map((item) => [item.id, item.name])); return id === undefined ? [] : (value?.graph.edges ?? []).filter((edge) => edge.from === id || edge.to === id).map((edge) => `${edge.from === id ? at.get(edge.to) : at.get(edge.from)}：${edge.rel}`); };
   const row = (name: string, line: string) => { const own = desk.castOf(story.card?.id)[name]; return <article className={cx('pt-person', here.has(name) && 'is-here')} key={name}><Portrait name={name} size={64} /><div><b>{name}{here.has(name) ? <Chip tone="good">在场</Chip> : null}</b><small>{line}</small>{ties(name).length ? <div className="pt-tags">{ties(name).map((item) => <Chip key={item}>{item}</Chip>)}</div> : null}</div><span><FileButton small kind="quiet" icon="image" tip="换立绘" accept="image/*" onFiles={([file]) => void desk.setPortrait(name, file!).catch((error: Error) => desk.toast('error', error.message))} />{own ? <Button small kind="quiet" icon="close" tip="用回原来的" onClick={() => void desk.setPortrait(name, null)} /> : null}</span></article>; };
-  return <div className="pt-cast"><p className="pt-dim">给谁换上立绘，剧场和书页里就都用它。图片只存在本机。</p>{row(story.user || '你', story.persona ? clip(story.persona.replace(/\s+/g, ' '), 60) : '你扮演的人')}<Rule />{people.map((name) => { const seen = said.get(name); return row(name, seen?.lines ? `${seen.lines} 句话 · 最近在第 ${seen.last} 幕` : name === story.char ? '本卡的主角' : '提到过'); })}</div>;
+  return <div className="pt-cast"><p className="pt-dim">给谁换上立绘，剧场和书页里就都用它。图片只存在本机。</p>{row(story.user || '你', story.persona ? clip(story.persona.replace(/\s+/g, ' '), 60) : '你扮演的人')}<Rule />{people.map((name) => { const seen = said.get(name); const uses = usesOf.get(name) ?? 0; return row(name, seen?.lines ? `${seen.lines} 句话 · 最近在第 ${seen.last} 幕` : includeChar && name === resolve(story.char) ? '本卡的主角' : uses ? `记有 ${uses} 条相关记忆` : '提到过'); })}</div>;
 }
 
 /** Everything that changed hands in this story: a record to look back on, not a place one has to go through. */
