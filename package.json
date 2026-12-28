@@ -1,6 +1,6 @@
 {
   "name": "paradise-tavern",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "private": true,
   "type": "module",
   "description": "Paradise Tavern（乐园书库）：Antigravity 的角色扮演与互动叙事插件。把任意架构的酒馆角色卡编译成 Agent 原生卡包，附带分支安全的长期记忆、每张卡自己的界面与可自由改写的主题。",

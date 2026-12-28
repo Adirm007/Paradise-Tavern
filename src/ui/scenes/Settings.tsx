@@ -134,7 +134,7 @@ export function Settings({ wide }: { wide: boolean }) {
           else if (n !== value) put(item.key, n);
         }} /></label><small>{item.line}</small></div>;
     })}{Object.keys(saved).length ? <Button small kind="quiet" icon="again" onClick={() => void desk.pref('engine.settings', null)}>恢复默认</Button> : null}</section>
-    <section className="pt-board"><h4>存在哪里</h4><p className="pt-dim">资料保存在本机。可在书库或故事抽屉中制作完整备份并恢复到独立副本。</p>{([['故事与主题', library.paths.data], ['卡包', library.paths.packs], ['存档', library.paths.sessions]] as const).map(([label, path]) => <button type="button" className="pt-path" key={label} onClick={() => void show(path)} title="打开或复制路径"><Icon name="dock" size={16} /><b>{label}</b><code>{path}</code></button>)}</section>
+    <section className="pt-board"><h4>存在哪里</h4><p className="pt-dim">资料独立保存在本机用户目录下，不随账号切换或退出登录清空。可在书库或故事抽屉中制作完整备份并恢复到独立副本。</p>{([['故事与主题', library.paths.data], ['卡包', library.paths.packs], ['存档', library.paths.sessions]] as const).map(([label, path]) => <button type="button" className="pt-path" key={label} onClick={() => void show(path)} title="打开或复制路径"><Icon name="dock" size={16} /><b>{label}</b><code>{path}</code></button>)}</section>
     <Rule /><p className="pt-dim pt-center">乐园书库 · Paradise Tavern {library.build}</p>
   </div></div>;
 }

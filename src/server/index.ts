@@ -8,7 +8,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { titleOf } from '../core/db';
 import { ParadiseEngine, Refusal, type CommitInput, type Handed } from '../core/engine';
-import { resolveDataDir, writeLocator } from '../core/paths';
+import { isDefaultDataDir, migrateLegacyPluginData, resolveDataDir, writeLocator } from '../core/paths';
 import { taskViews } from '../core/sync';
 import type { Story } from '../core/story';
 import { MODS } from '../mods';
@@ -31,6 +31,9 @@ const born = print();
 const flag = (name: string): string | undefined => { const at = process.argv.findIndex((item) => item === name || item.startsWith(`${name}=`)); if (at < 0) return undefined; const item = process.argv[at]!; return item.includes('=') ? item.slice(name.length + 1) : process.argv[at + 1]; };
 
 const dataDir = resolveDataDir({ argv: process.argv, allowFallback: true });
+if (isDefaultDataDir(dataDir)) {
+  try { migrateLegacyPluginData(dataDir); } catch (error) { process.stderr.write(`[paradise-tavern] migrate: ${redactError(error)}\n`); }
+}
 const engine = new ParadiseEngine(dataDir, MODS);
 writeLocator(dataDir);
 const cli = path.resolve(here, '../tools/transpile.mjs');

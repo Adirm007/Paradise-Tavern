@@ -8,7 +8,7 @@ Google Antigravity 的角色扮演与互动叙事插件。把酒馆（SillyTaver
 
 需要 Node.js 24 或更新，以及 Google Antigravity。
 
-**用成品包。** 到[发布页](https://github.com/Adirm007/Paradise-Tavern/releases/latest)下载 `paradise-tavern-版本号.zip`，把里面的 `paradise-tavern` 文件夹整个放进 `~/.gemini/config/plugins/`（Windows 是 `C:\Users\你的用户名\.gemini\config\plugins\`）。升级时先删掉旧的 `paradise-tavern` 文件夹，再放新的；存档和卡包存在别处，不受影响。
+**用成品包。** 到[发布页](https://github.com/Adirm007/Paradise-Tavern/releases/latest)下载 `paradise-tavern-版本号.zip`，把里面的 `paradise-tavern` 文件夹整个放进 `~/.gemini/config/plugins/`（Windows 是 `C:\Users\你的用户名\.gemini\config\plugins\`）。升级时先删掉旧的 `paradise-tavern` 文件夹，再放新的；存档、卡包、规矩、身份与配置独立保存在本机 `~/.paradise-tavern/data`（Windows 为 `C:\Users\你的用户名\.paradise-tavern\data`），升级插件、切换账号或退出重新登录均不受影响，旧版本升级后首次启动会自动迁移。
 
 **从源码构建。** `deploy` 会构建，并放进同一个位置：
 

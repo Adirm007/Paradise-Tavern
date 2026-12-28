@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const target = process.env.PARADISE_PLUGIN_DIR ?? path.join(os.homedir(), '.gemini', 'config', 'plugins', 'paradise-tavern');
-const data = path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'paradise-tavern');
+const data = path.join(os.homedir(), '.paradise-tavern', 'data');
 const fail = (why) => { console.error(`没有安装：${why}`); process.exit(1); };
 
 const walk = (dir, from = dir) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap((entry) => { const at = path.join(dir, entry.name); return entry.isDirectory() ? walk(at, from) : [path.relative(from, at).replaceAll('\\', '/')]; }) : []);
@@ -24,6 +24,7 @@ const [manifest, servers, hooks, courier, { version }] = [read('plugin/plugin.js
 if (manifest.version !== version) fail(`plugin.json 的版本 ${manifest.version} 与 package.json 的 ${version} 不一致`);
 if (manifest.suggestedPrompts?.length !== 3) fail('plugin.json 的 suggestedPrompts 必须恰好三条');
 if (Object.keys(servers.mcpServers ?? {}).length !== 1) fail('mcp_config.json 只能有一个服务，否则侧边栏会出现重复入口');
+if (JSON.stringify(servers).includes('PLUGIN_DATA')) fail('mcp_config.json 不能把数据目录绑到易失的 ${PLUGIN_DATA}，请改用本机持久化目录 ~/.paradise-tavern/data');
 if (!readFileSync(path.join(root, 'dist/server/index.mjs'), 'utf8').includes(`"${version}"`)) fail('dist/server 是旧版本的构建，先运行 npm run build');
 // Antigravity keeps a plugin switched off until somebody has reviewed a side process that asks for either of these.
 if (courier.agent_permissions || courier.arguments) fail('信使的 sidecar.json 不能声明 agent_permissions 或 arguments，否则插件装上后会停在“待审核”');
