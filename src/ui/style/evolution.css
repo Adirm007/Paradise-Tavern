@@ -1,0 +1,104 @@
+
+/* These sit on the scenery or the transparent edge of a cover. Back the paper with the theme ground. */
+.pt-import-note, .pt-edition, .pt-imprint, .pt-packscene > .pt-version-choice {
+  background: linear-gradient(var(--pt-surface), var(--pt-surface)), var(--pt-bg);
+  border-radius: var(--pt-radius-s);
+}
+.pt-import-note { width: fit-content; margin: 0 0 16px; padding: 7px 13px; border-inline-start: 2px solid var(--pt-accent); line-height: 1.65; color: var(--pt-ink-2); font-size: 13px; }
+
+/* The small edition slip stays under its own book, even when the shelf is narrow. */
+.pt-book-label, .pt-start-form, .pt-file, .pt-bench .pt-record > div { grid-template-columns: minmax(0, 1fr); }
+.pt-library .pt-shelf { grid-auto-rows: minmax(var(--row), auto); row-gap: 10px; }
+.pt-library .pt-book, .pt-imprint { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.pt-imprint { display: grid; width: 100%; min-width: 0; margin-top: 5px; }
+.pt-imprint button { padding: 3px 5px; border-radius: inherit; font: 12px/1.4 var(--pt-font-num); color: var(--pt-ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt-imprint button:first-child { color: color-mix(in srgb, var(--pt-accent-text) 86%, var(--pt-ink)); }
+.pt-imprint button:is(:hover, :focus-visible) { color: var(--pt-ink); background: var(--pt-surface-2); text-decoration: underline; text-underline-offset: 2px; }
+.pt-edition, .pt-version-choice, .pt-version-choice > *, .pt-editions b, .pt-external, .pt-bench .pt-rule { min-width: 0; overflow-wrap: anywhere; }
+.pt-edition { display: grid; justify-self: start; max-width: 100%; gap: 6px; padding: 8px 12px; border: var(--hair); font-size: 13px; color: var(--pt-ink-2); font-variant-numeric: tabular-nums; }
+.pt-edition > p { color: var(--pt-ink); }
+.pt-edition .pt-btn { margin-inline-start: .7em; }
+.pt-version-choice { display: grid; align-items: end; gap: 10px; }
+.pt-packscene > .pt-version-choice { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); margin: 14px 0; padding: 10px 14px 14px; border: var(--hair); }
+.pt-version-choice .pt-row { font-size: 13px; color: var(--pt-accent-text); }
+.pt-version-choice .pt-pick, .pt-bench .pt-pick { grid-template-columns: minmax(0, 1fr); }
+.pt-version-choice select, .pt-bench select { text-overflow: ellipsis; min-width: 0; }
+
+/* A continuous binding marks a fixed record. A stitched one follows the workshop. */
+.pt-leaf, .pt-relay, .pt-progress, .pt-review-notes, .pt-action-fields, .pt-evolution, .pt-usage article {
+  display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); min-width: 0; overflow-wrap: anywhere;
+}
+.pt-leaf { padding-inline-start: clamp(10px, 2vw, 18px); border-inline-start: 2px solid var(--pt-accent); margin-block: 5px; }
+.pt-leaf[data-review="workshop"] { border-inline-start: 2px dashed var(--pt-ink-2); }
+.pt-review h4, .pt-review-notes h5, .pt-usage h5, .pt-progress h5 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; color: var(--pt-accent-text); font: var(--pt-label-weight) 16px/1.5 var(--pt-font-label); }
+.pt-review h4 small, .pt-relay > small { font: 13px/1.6 var(--pt-font-ui); color: var(--pt-ink-2); }
+.pt-review h4 .pt-chip { margin-inline-start: auto; }
+.pt-progress dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px), 1fr)); gap: 8px; margin: 0; }
+.pt-progress dl > div { border-block-start: var(--hair); padding: 7px 0; display: grid; gap: 4px; }
+.pt-progress dt, .pt-progress h5 { font-size: 13px; color: var(--pt-ink-2); }
+.pt-progress dd { margin: 0; font: 16px/1.4 var(--pt-font-num); font-variant-numeric: tabular-nums; }
+.pt-progress [data-metric="engineVerified"] dd { color: var(--pt-accent-text); }
+.pt-review-notes { font: 15px/1.8 var(--pt-font-body); }
+.pt-review-notes ul { margin: 4px 0; padding-inline-start: 1.35em; }
+.pt-review-notes [data-note="unresolved"] h5 { color: var(--pt-warn); }
+.pt-usage article { border-block-start: var(--hair); margin-top: 8px; padding: 10px 0; }
+.pt-usage summary { font-size: 13px; color: var(--pt-ink-2); }
+.pt-external { border-inline-start: 2px solid var(--pt-line); padding-inline-start: 12px; font-size: 13px; line-height: 1.7; }
+.pt-action-fields, .pt-evolution { margin: 0; border: 0; padding-inline: 0; }
+.pt-action-fields { padding-block: 0; }
+.pt-evolution[disabled] { opacity: .8; }
+.pt-evolution > p { font-size: 14px; line-height: 1.65; }
+.pt-evolution-options { display: flex; flex-wrap: wrap; gap: 4px; }
+.pt-evolution-options label { display: flex; flex: 1 0 auto; align-items: center; justify-content: center; gap: 6px; padding: 8px 10px; border: 1px solid var(--pt-line-2); border-radius: var(--pt-radius-s); cursor: pointer; }
+.pt-evolution-options input { appearance: auto; accent-color: var(--pt-accent); }
+.pt-evolution-options label:has(:checked) { color: var(--pt-accent-text); border-color: var(--pt-accent); background: var(--pt-surface-2); }
+.pt-evolution-options label:focus-within, .pt-imprint button:focus-visible, .pt-evolution .pt-switch:focus-within, .pt-observe summary:focus-visible { outline: 2px solid var(--pt-accent); outline-offset: 2px; }
+.pt-live-body [data-view] { min-height: min-content; }
+.pt-live-body .pt-action, .pt-live-body .pt-pair { max-width: 100%; }
+.pt-live-frame { display: block; }
+@media (max-width: 480px) {
+  .pt-packscene .pt-dossier { flex-wrap: wrap; }
+  .pt-packscene .pt-dossier > div { width: 100%; }
+  .pt-review .pt-byhand, .pt-bench .pt-record summary { flex-wrap: wrap; }
+  .pt-progress dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pt-review .pt-row .pt-btn { max-width: 100%; white-space: normal; }
+  .pt-live-body { padding-inline: 12px; }
+}
+/* Live card bindings. The panel floats above the existing reading surface and does not reparent it. */
+.pt-dynamic { margin: 6px var(--side) 0; min-width: 0; flex: none; }
+.pt-dynamic .pt-segment { width: fit-content; margin: auto; background: var(--pt-surface); }
+.pt-dynamic .pt-segment button { font: var(--pt-label-weight) 14px/1.4 var(--pt-font-label); }
+.pt-dynamic .pt-segment button::before { content: "✧"; margin-right: .4em; }
+.pt-dynamic .pt-live { position: absolute; z-index: 10; inset: 9% var(--side) 8%; margin: auto; max-width: 780px; background-color: var(--pt-bg); }
+.pt-live > .pt-tap { position: absolute; right: 12px; top: 10px; z-index: 2; }
+.pt-live-body { height: 100%; overflow: auto; padding: 20px clamp(14px, 4vw, 32px); }
+.pt-live-body h4 { padding-right: 32px; }
+.pt-live-frame { width: 100%; height: 50vh; border: 0; background: white; border-radius: var(--pt-radius-s); }
+.pt-live[hidden], .pt-live-body[hidden] { display: none; }
+.pt-observe, .pt-observe > *, .pt-observe .pt-record > div, .pt-observe .pt-pair, .pt-action { min-width: 0; overflow-wrap: anywhere; }
+.pt-observe, .pt-observe .pt-record > div, .pt-observe .pt-memo, .pt-action > div { grid-template-columns: minmax(0, 1fr); }
+.pt-observe .pt-record summary, .pt-action summary { flex-wrap: wrap; }
+.pt-observe .pt-pair.is-long b, .pt-observe .pt-pair.is-long span, .pt-observe .pt-record summary b, .pt-action summary b { overflow-wrap: anywhere; white-space: normal; }
+.pt-observe .pt-record small, .pt-observe .pt-pair span, .pt-action summary small { color: var(--pt-ink-2); }
+.pt-observe details summary { cursor: pointer; }
+.pt-observe .pt-lens-text { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pt-observe .pt-issue { border-inline-start: 2px solid var(--pt-line); padding-inline-start: 10px; color: var(--pt-ink); }
+.pt-observe progress { width: 100%; accent-color: var(--pt-accent); }
+.pt-observe .pt-trace { display: grid; gap: 7px; font-size: 14px; }
+.pt-observe .pt-trace > div { display: grid; gap: 4px; grid-template-columns: minmax(0, 32%) minmax(0, 1fr); }
+.pt-observe .pt-trace span { color: var(--pt-ink-2); }
+.pt-observe .pt-trace b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.pt-observe .pt-trace + .pt-trace { border-top: var(--hair); padding-top: 12px; }
+.pt-observe .pt-preview { color: var(--pt-ink); white-space: pre-wrap; line-height: 1.65; }
+.pt-bench .pt-observe, .pt-bench .pt-record { text-align: start; }
+.pt-library .pt-backup { padding: 16px; margin-bottom: 16px; background: var(--pt-bg); color: var(--pt-ink); }
+.pt-library .pt-backup > summary small, .pt-book.is-new .pt-book-label small { color: var(--pt-ink); }
+.pt-backup code { overflow-wrap: anywhere; user-select: all; }
+.pt-knob label input[type="number"] { background: var(--pt-surface-2); color: var(--pt-ink); border: 1px solid var(--pt-line); border-radius: var(--pt-radius-s); font: 15px var(--pt-font-num); padding: 7px 10px; width: 100%; }
+.pt-provider { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 14px; border: 1px solid var(--pt-line); border-radius: var(--pt-radius-s); }
+.pt-provider legend { padding: 0 6px; color: var(--pt-accent-text); font-weight: 600; }
+.pt-provider .pt-field { min-width: 0; }
+.pt-packet, .pt-check, .pt-memory, .pt-storyinfo, .pt-intake .pt-bench { grid-template-columns: minmax(0, 1fr); }
+.pt-observe .pt-memo, .pt-observe .pt-trace, .pt-observe article { min-width: 0; }
+.pt-observe .pt-issue small { display: block; color: var(--pt-ink-2); }
+.pt-observe .pt-record > summary > small { white-space: normal; }

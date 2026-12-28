@@ -1,0 +1,1 @@
+export default {}; export const readFileSync = () => { throw new Error('unavailable'); }; export const existsSync = () => false; export const resolve = (...parts) => parts.join('/'); export const dirname = (value) => value; export const extname = () => ''; export const isAbsolute = () => true; export const join = (...parts) => parts.join('/');

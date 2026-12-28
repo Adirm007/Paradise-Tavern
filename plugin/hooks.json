@@ -1,0 +1,18 @@
+{
+  "paradise-tavern-turn-router": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/pre-invocation.mjs",
+        "timeout": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/stop-guard.mjs",
+        "timeout": 10
+      }
+    ]
+  }
+}

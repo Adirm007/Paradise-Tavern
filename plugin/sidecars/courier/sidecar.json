@@ -1,0 +1,7 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "乐园书库 · 信使",
+  "description": "把面板里的口令送进你选定的对话，不用每一幕都粘贴。只送乐园书库自己的口令，不读对话内容；让你挑对话时，会取最近对话的标题。"
+}

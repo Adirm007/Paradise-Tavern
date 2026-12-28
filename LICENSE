@@ -1,0 +1,28 @@
+乐园书库 · Paradise Tavern 许可协议
+版权所有 (c) 2026 Adirm007。保留所有权利。
+
+本仓库中的全部内容（包括但不限于代码、界面、主题、技能与提示词、文案、文档与美术素材）均受本协议约束：
+
+1. 使用：允许个人出于非商业目的免费下载、安装和使用本仓库内容。
+2. 禁止商用：禁止任何形式的商业使用，包括但不限于出售、付费分发、付费订阅或会员专享、捆绑付费服务、以本作品引流牟利、商业推广或商业演示。
+3. 修改与模仿须授权：即使出于非商业目的，对本仓库内容进行修改、二次创作、移植或模仿（包括仿制其界面、功能设计、文案与美术风格），也必须事先取得作者的明确授权，并保留原作者署名与本协议全文。
+4. 署名：不得移除或篡改作者署名，不得以自己的名义重新发布本仓库内容或其修改版本。
+5. 你自己的东西：用本插件自带的功能写出的主题、规矩与身份，编译出的卡包，以及故事存档，不属于本仓库内容，不受上述各条限制；原卡的权利仍归原卡作者。
+6. 第三方内容：随插件分发的字体按 SIL OFL 1.1 授权（见 src/ui/public/fonts/LICENSE.txt），第三方库各按自己的许可（见成品包中的 THIRD_PARTY.txt），均不受本协议限制。
+7. 免责：本内容按“现状”提供，不附带任何明示或默示担保；作者不对因使用本内容造成的任何损失负责。
+8. 未经作者书面许可，本协议未明确允许的使用方式一律禁止。
+
+如需授权，请通过 https://github.com/Adirm007 联系作者。
+
+---
+
+Paradise Tavern License
+Copyright (c) 2026 Adirm007. All rights reserved.
+
+- Personal, non-commercial use (download, installation and use) is permitted free of charge.
+- Any commercial use is prohibited.
+- Modification, derivative works, porting or imitation — even for non-commercial purposes — require the author's prior explicit authorization, with attribution and this license retained.
+- Attribution must not be removed or altered, and neither the original work nor any modified version may be republished under another name.
+- What you make with the plugin's own features (themes, instructions, personas, compiled card packs, saved stories) is yours. The rights in an original card stay with its author.
+- Bundled fonts (SIL OFL 1.1) and third-party libraries remain under their own licenses.
+- Provided "as is", without warranty of any kind. Anything not expressly permitted is prohibited.

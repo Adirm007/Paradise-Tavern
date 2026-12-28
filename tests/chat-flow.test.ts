@@ -1,0 +1,182 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chat } from '../src/mods/chat';
+import { detect } from '../src/mods/chat/adapt';
+import { Log } from '../src/mods/chat/log';
+import type { Snapshot } from '../src/mods/chat/panel';
+import { pluggedWith, newStory, play } from './kit';
+
+async function open() {
+  const engine = await pluggedWith([chat], 'phone');
+  const story = await newStory(engine, 'phone');
+  engine.mods.set(null, { chat: { on: true, settings: { life: 'quiet' } } });
+  const call = (op: string, input?: unknown) => engine.mods.panel(story, 'chat', op, input);
+  const view = () => call('open') as Promise<Snapshot>;
+  const log = () => new Log(story, story.head);
+  return { engine, story, call, view, log };
+}
+
+test('通讯开关按卡片形态替换，气泡历史不删，整页保留，导入去重', async () => {
+  const { story, engine, call, view } = await open();
+  const pack = engine.packOf(story).pack!;
+  const found = detect(pack);
+  assert.equal(found.mode, 'panel', JSON.stringify(found));
+  assert.equal(found.panels.length, 1);
+  const unrelated = { ...pack, regexes: pack.regexes.map((r) => ({ ...r, title: '角色资料（手机版）', find: '<profile>', replace: '状态与人物资料' })) };
+  assert.deepEqual(detect(unrelated).panels, []);
+  assert.ok(found.rules.length);
+  assert.equal(detect({ ...pack, regexes: [] }).mode, 'bubble');
+  assert.equal(detect({ ...pack, regexes: pack.regexes.map((r) => ({ ...r, replace: r.replace + ' 背包 存档' })) }).mode, 'page');
+  assert.ok(engine.mods.mute(story, pack, story.head).size);
+  await call('adapt', 'page');
+  assert.equal(engine.mods.mute(story, pack, story.head).size, 0);
+  const raw = [{ id: 1, 发送者: '阿棠', 联系人: '我', 内容: '楼下见', 时间: '11:30' }];
+  assert.equal(await call('import', raw), 1);
+  assert.equal(await call('import', raw), 0);
+  assert.equal((await view()).rooms[0]?.last?.part?.text, '楼下见');
+  assert.equal(await call('import', { records: [{ a: '我', b: '阿棠', c: '好呀', d: '11:32' }], fields: { sender: 'a', peer: 'b', text: 'c', clock: 'd' } }), 1);
+  assert.equal((await view()).rooms[0]?.last?.clock, '11:32');
+  const same = { from: '阿棠', to: '我', content: '收到', time: '11:33' };
+  assert.equal(await call('import', [same, same]), 2);
+  assert.equal(await call('import', [same, same]), 0);
+  assert.equal(await call('import', [same, same, same]), 1);
+  assert.equal((await view()).rooms[0]?.size, 5);
+  await call('adapt', '');
+  assert.equal((await view()).card.mode, 'panel');
+});
+
+test('交友随幕落盘，私聊附件真实可读，独立回话挂到原来的分支，主笔按需接收', async () => {
+  const { story, engine, call, view, log } = await open();
+  const { backstage } = engine.mods;
+  const first = await play(engine, story, '扫码', { prose: '你和阿棠互加了好友。', scene: { present: ['阿棠'] } });
+  assert.equal((await view()).people.find((a) => a.name === '阿棠')?.friend, true, first.receipt);
+  assert.equal(backstage.order(story, 'chat', ''), null);
+  const keep = story.head;
+  const gift = story.exchange.put({ name: '约定.txt', data: Buffer.from('在桥北的信箱见面。') });
+  await call('send', { id: '阿棠', parts: [{ t: 'file', file: gift.id, text: gift.name }, '你收到了吗'] });
+  assert.equal(story.exchange.tray().length, 0);
+  const order = backstage.order(story, 'chat', 'test')!;
+  const answer = (op: string, text?: string, id?: number) => engine.modTool('chat', { op, text, id }, order.order) as Promise<{ text: string }>;
+  assert.match((await answer('open')).text, /桥北的信箱/);
+  assert.match((await answer('file', '', gift.id)).text, /在桥北的信箱/);
+  assert.equal(story.waiting(), null);
+  const other = await play(engine, story, '再试', { prose: '午安。' }, { swipeOf: keep });
+  assert.doesNotMatch(other.packet, /你收到了吗/);
+  assert.match((await answer('say', '消息 阿棠｜在信箱旁等你\n记 事件（知情 阿棠、林越）：明天在码头见')).text, /办完了/);
+  assert.equal(story.head, other.turn);
+  assert.equal(log().phone().rooms.size, 0);
+  story.db.set({ head_turn: keep });
+  const next = await play(engine, story, '去赴约', { prose: '桥边刮风。' });
+  assert.match(next.packet, /在信箱旁等你/);
+  assert.match(engine.recall(story, { query: '你收到了吗' }), /知情 林越、阿棠/);
+  assert.match(engine.recall(story, { query: '明天在码头见' }), /明天在码头见/);
+  assert.doesNotMatch((await play(engine, story, '看表', { prose: '四点了。' })).packet, /在信箱旁等你/);
+  engine.mods.set(story, { chat: { on: false } });
+  assert.doesNotMatch(engine.recall(story, { query: '你收到了吗' }), /你收到了吗/);
+  await assert.rejects(call('open'), /没有开/);
+});
+
+test('私聊、群和收藏留在本支，原样保存长消息，禁用后再启用仍可读', async () => {
+  const { engine, story, call, view } = await open();
+  await play(engine, story, '进门', { prose: '到了。', mods: { chat: '好友 阿棠\n申请 老周｜你好\n消息 阿棠｜来了？' } });
+  const ask = (await view()).asks[0]!;
+  await call('accept', ask.id);
+  const id = await call('group', { name: '同学', members: ['阿棠', '老周'] });
+  const text = '一起走'.repeat(2500);
+  await call('send', { id, parts: [text] });
+  const target = (await view()).rooms.find((r) => r.id === id)!;
+  await call('fav', target.last!.id);
+  engine.mods.set(story, { chat: { on: false } });
+  engine.mods.set(story, { chat: { on: true } });
+  assert.equal((await view()).fav[0]!.part?.text, text);
+  await call('leave', { id, to: '老周' });
+  assert.deepEqual((await view()).rooms.find((r) => r.id === id)!.members, ['@', '阿棠']);
+  await call('recall', { id: target.last!.id });
+  assert.equal((await view()).fav.length, 0);
+  await call('block', { to: '阿棠', on: true });
+  await assert.rejects(call('send', { id: '阿棠', parts: ['好'] }), /可联系/);
+});
+
+test('朋友圈在返回面板前过滤，隐藏评论不可猜号回复，自己发的内容能设范围与删除', async () => {
+  const { story, engine, call, view, log } = await open();
+  await engine.modTool('chat', { op: 'say', text: '好友 阿棠\n动态 阿棠｜小雨转晴\n评论 路人甲｜共同好友之外\n动态 阿棠｜私人照片｜仅自己可见' });
+  const rows = log().entries();
+  const other = rows.find((r) => r.kind === 'comment')!.id;
+  const visible = await view();
+  assert.equal(visible.posts.length, 1);
+  assert.doesNotMatch(JSON.stringify(visible), /共同好友之外|私人照片/);
+  await assert.rejects(call('comment', { id: other, text: '你好' }), /不可见/);
+  await call('moment', { text: '海边', scope: { how: 'only', names: ['阿棠'] } });
+  const mine = (await view()).posts[0]!;
+  assert.equal(mine.vis, 'only:阿棠');
+  await engine.modTool('chat', { op: 'say', text: '评论 #' + mine.id + ' 阿棠｜明天去吗' });
+  const now = await view();
+  assert.equal(now.updates, 1);
+  await call('comment', { id: now.posts[0]!.comments[0]!.id, text: '下午去' });
+  await call('like', { id: mine.id });
+  assert.deepEqual((await view()).posts[0]!.likes, ['@']);
+  await call('remove', { id: mine.id });
+  assert.equal((await view()).posts.length, 1);
+});
+
+test('转账使用本卡的数值，余额不足不动状态与聊天，重复领取只入账一次', async () => {
+  const engine = await pluggedWith([chat], 'atelier');
+  const story = await newStory(engine, 'atelier');
+  engine.mods.set(null, { chat: { on: true } });
+  const call = (op: string, input?: unknown) => engine.mods.panel(story, 'chat', op, input);
+  const view = () => call('open') as Promise<Snapshot>;
+  const path = ['工坊', '资金'];
+  const send = (sum: number) => call('transfer', { id: '露米', path, sum });
+  const cash = () => (story.state(story.head) as any).工坊.资金;
+  await call('add', ['露米']);
+  assert.ok((await view()).wallets.some((x) => x.path.join('.') === '工坊.资金'));
+  const start = cash();
+  await assert.rejects(send(start + 1), /不足/);
+  assert.equal((await view()).rooms.length, 0);
+  await send(15);
+  assert.equal(cash(), start - 15);
+  await engine.modTool('chat', { op: 'say', text: '消息 露米｜转账 5 还你' });
+  const line = (await view()).rooms[0]!.last!;
+  assert.equal(line.part?.t, 'money');
+  const get = () => call('transfer', { id: '露米', path, receive: line.id });
+  const result = await Promise.allSettled([get(), get()]);
+  assert.equal(result.filter((x) => x.status === 'fulfilled').length, 1);
+  assert.equal(cash(), start - 10);
+  engine.mods.set(story, { chat: { settings: { state: false } } });
+  assert.equal((await view()).wallets.length, 0);
+  await assert.rejects(send(1), /余额字段/);
+});
+
+test('幕间自行活动，分批到达，能读正文记忆，歌曲按会话归档', async () => {
+  const { story, engine, call, log, view } = await open();
+  engine.mods.set(story, { chat: { settings: { life: 'normal' } } });
+  await play(engine, story, '下楼', { prose: '天亮了。', memory: '事件：忘了带伞' });
+  const order = engine.mods.backstage.order(story, 'chat', 'probe')!;
+  const ask = (op: string, text?: string) => engine.modTool('chat', { op, text }, order.order) as Promise<{ text: string }>;
+  assert.match((await ask('open')).text, /忘了带伞/);
+  assert.match((await ask('say', '好友 阿棠\n消息 阿棠｜我在楼下\n消息 阿棠｜歌 雨声\n动态 阿棠｜今天会下雨吗')).text, /办完了/);
+  assert.ok(log().coming().length >= 3);
+  assert.equal(story.waiting(), null);
+  assert.equal(engine.mods.backstage.order(story, 'chat', 'probe'), null);
+  log().release();
+  const id = await call('queue', { id: '阿棠', song: { t: 'song', text: '风声', by: '' } });
+  const songs = (await view()).rooms[0]!.songs;
+  assert.equal(songs.length, 2);
+  assert.equal(songs[1]?.id, id);
+  assert.equal(songs[0]?.song.text, '雨声');
+});
+
+test('一起听只分享用户选中的节目元数据，播客与音乐区分，故事分支可追溯', async () => {
+  const { call, view, engine, story } = await open();
+  await call('add', ['阿棠']);
+  await call('queue', { id: '阿棠', song: { t: 'song', source: 'podcast', text: '码头访谈 第三期', by: '主持人' } });
+  assert.deepEqual((await view()).rooms[0]?.songs[0]?.song, { t: 'song', source: 'podcast', text: '码头访谈 第三期', by: '主持人' });
+  assert.match(engine.recall(story, { query: '码头访谈' }), /播客.*码头访谈.*主持人/);
+  await engine.modTool('chat', { op: 'say', text: '消息 阿棠｜播客 海边的一天 - 小舟 https://example.org/radio/1' });
+  assert.deepEqual((await view()).rooms[0]?.songs[1]?.song, { t: 'song', episode: true, text: '海边的一天', by: '小舟', url: 'https://example.org/radio/1' });
+  const order = engine.mods.backstage.order(story, 'chat', 'probe')!;
+  const got = await engine.modTool('chat', { op: 'open' }, order.order) as { text: string };
+  assert.match(got.text, /\[播客\] 码头访谈 第三期 · 主持人/);
+  assert.equal(story.waiting(), null);
+  await assert.rejects(call('cloud', 'unknown-command'));
+});

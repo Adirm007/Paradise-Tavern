@@ -1,0 +1,25 @@
+/* What any plugin may put on the table: how its own conversation is doing, and what is better not seen yet. */
+.pt-aide { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 13px; background: color-mix(in srgb, var(--pt-accent) 9%, var(--pt-surface-2)); border: 1px solid var(--pt-line); border-radius: var(--pt-radius-s); }
+.pt-aide > p { flex: 1 1 170px; display: grid; min-width: 0; }
+.pt-aide b { font-weight: 500; }
+.pt-aide em { margin-left: 9px; font: normal 12px var(--pt-font-ui); color: var(--pt-ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pt-aide small { font-size: 12.5px; line-height: 1.6; color: var(--pt-ink-2); overflow-wrap: anywhere; }
+.pt-aide[data-state="late"] { border-color: var(--pt-warn); background: color-mix(in srgb, var(--pt-warn) 11%, var(--pt-surface-2)); }
+.pt-aide:not([data-state="taken"]) .pt-nib::before { animation: none; opacity: .5; }
+.pt-aide > .pt-byhand { flex: 1 1 100%; }
+.pt-masked { display: flex; align-items: center; gap: 15px; width: 100%; padding: 17px 18px; color: var(--pt-ink-2); background: repeating-linear-gradient(-52deg, var(--pt-line-2) 0 1px, transparent 1px 9px), var(--pt-surface-2); border: 1px solid var(--pt-line-2); border-radius: var(--pt-radius-s); transition: border-color var(--t), color var(--t); }
+.pt-masked:hover { color: var(--pt-ink); border-color: var(--pt-accent); }
+.pt-masked > .pt-icon { color: var(--pt-accent-text); }
+.pt-masked > span { display: grid; min-width: 0; }
+.pt-masked b { font: var(--pt-label-weight) 16px/1.5 var(--pt-font-label); color: var(--pt-ink); }
+.pt-masked small { font-size: 12.5px; line-height: 1.6; }
+.pt-oath { padding: 13px 17px; font: 16px/1.7 var(--pt-font-body); text-align: center; color: var(--pt-accent-text); background: var(--pt-surface-2); border: 1px dashed var(--pt-line); border-radius: var(--pt-radius-s); }
+.pt-subhead { margin: 8px 0 0; font: 600 13.5px/1.5 var(--pt-font-ui); color: var(--pt-ink-2); }
+.pt-notes { display: grid; gap: 7px; }
+.pt-notes li { position: relative; display: grid; gap: 1px; padding: 1px 0 1px 15px; font-size: 13.5px; line-height: 1.75; }
+.pt-notes li::before { content: ""; position: absolute; left: 1px; top: 11px; width: 6px; height: 6px; background: var(--pt-accent); transform: rotate(45deg); }
+.pt-notes p { overflow-wrap: anywhere; }
+.pt-notes small { font-size: 12px; color: var(--pt-ink-3); }
+.pt-notice.is-good { background: color-mix(in srgb, var(--pt-good) 13%, var(--pt-surface)); border-left-color: var(--pt-good); }
+.pt-notice.is-good > .pt-icon { color: var(--pt-good); }
+.pt-modset { display: grid; gap: 15px; margin-top: 13px; padding-top: 15px; border-top: var(--hair); }

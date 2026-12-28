@@ -1,0 +1,38 @@
+/* The director: a slate for the volume at hand, stations for its phases, sheets for what is being written. */
+.pt-volume { display: grid; gap: 14px; align-content: start; }
+.pt-volume .pt-board { padding: 16px 0 0; border-top: var(--hair); }
+.pt-volume > .pt-board:first-child { padding-top: 0; border-top: 0; }
+.pt-volume .pt-board > h4 .pt-btn { margin-left: auto; }
+.pt-slate { position: relative; display: grid; gap: 9px; padding: 25px 17px 16px; background: linear-gradient(180deg, var(--pt-raised), transparent 130px), var(--pt-surface-2); border: 1px solid var(--pt-line); border-radius: var(--pt-radius-s); overflow: hidden; }
+.pt-slate::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 11px; background: repeating-linear-gradient(-58deg, var(--pt-accent) 0 13px, color-mix(in srgb, var(--pt-bg) 88%, var(--pt-accent)) 13px 26px); }
+.pt-slate > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--pt-accent-text); font: var(--pt-label-weight) 13.5px/1.5 var(--pt-font-label); letter-spacing: .1em; }
+.pt-slate > header small { font-size: inherit; }
+.pt-slate > h4 { margin-top: -5px; font: var(--pt-label-weight) 23px/1.35 var(--pt-font-label); color: var(--pt-ink); overflow-wrap: anywhere; }
+.pt-slate > p { font-size: 13.5px; line-height: 1.8; overflow-wrap: anywhere; }
+.pt-slate > p.pt-dim { color: var(--pt-ink-2); }
+.pt-slate > p .pt-chip { margin-right: 8px; vertical-align: 1px; }
+.pt-phases { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 5px 0 2px; }
+.pt-phases li { position: relative; display: grid; justify-items: center; align-content: start; gap: 6px; padding: 0 3px; text-align: center; }
+.pt-phases li + li::before { content: ""; position: absolute; top: 13px; right: calc(50% + 17px); width: calc(100% - 34px); height: 2px; background: var(--pt-line-2); }
+.pt-phases li:is([data-on="done"], [data-on="now"])::before { background: var(--pt-accent); }
+.pt-phases i { display: grid; place-items: center; width: 28px; height: 28px; font: normal 14px/1 var(--pt-font-num); color: var(--pt-ink-2); background: var(--pt-bg); border: 1.5px solid var(--pt-line); border-radius: 50%; }
+.pt-phases span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: 12px; line-height: 1.5; color: var(--pt-ink-3); overflow-wrap: anywhere; }
+.pt-phases [data-on="done"] i { color: var(--pt-accent-text); border-color: var(--pt-accent); }
+.pt-phases [data-on="now"] i { color: var(--pt-accent-ink); background: var(--pt-accent); border-color: var(--pt-accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--pt-accent) 24%, transparent), 0 0 18px var(--pt-glow); }
+.pt-phases [data-on="now"] span { color: var(--pt-ink); font-weight: 500; }
+.pt-sheets { display: grid; gap: 1px; }
+.pt-sheets li { display: grid; padding: 6px 0 6px 13px; border-left: 3px solid var(--pt-good); }
+.pt-sheets li + li { margin-top: 5px; }
+.pt-sheets li[data-partial] { border-left-color: var(--pt-warn); }
+.pt-sheets b { font-weight: 500; font-size: 13.5px; }
+.pt-sheets small { font-size: 12.5px; color: var(--pt-ink-3); }
+.pt-outline { display: grid; gap: 6px; max-height: 58vh; overflow: auto; padding: 13px 16px 16px; font: 14px/1.85 var(--pt-font-body); color: var(--pt-narr); background: var(--pt-surface-2); border-radius: var(--pt-radius-s); overflow-wrap: anywhere; }
+.pt-outline h5 { margin: 9px 0 0; padding-bottom: 4px; font: var(--pt-label-weight) 16.5px/1.45 var(--pt-font-label); color: var(--pt-accent-text); border-bottom: var(--hair); }
+.pt-outline h6 { margin: 7px 0 0; font: 600 14px/1.6 var(--pt-font-ui); color: var(--pt-ink); }
+.pt-outline :is(h5, h6):first-child { margin-top: 0; }
+.pt-outline .is-point { position: relative; margin-left: calc(var(--in, 0) * 15px); padding-left: 14px; }
+.pt-outline .is-point::before { content: ""; position: absolute; left: 2px; top: 11px; width: 5px; height: 5px; border-radius: 50%; background: var(--pt-line); }
+.pt-notes.is-hooks li::before { border-radius: 50%; }
+:is(.pt-volume, .pt-modset) .pt-record > summary small { font: 12px/1.5 var(--pt-font-ui); }
+.pt-volume .pt-record[data-state="asked"] { border-color: var(--pt-accent); }
+.pt-volume .pt-record:is([data-state="out"], [data-state="declined"]) > summary b { color: var(--pt-ink-3); }
