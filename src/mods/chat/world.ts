@@ -62,8 +62,8 @@ export interface Bodies {
   later: { why: string };
   pat: { to: string };
   vote: { picks: number[] }; take: { back?: boolean };
-  /** Continuous listen-together lifecycle: invite, accept/decline, silent track update, end. */
-  listen: { act: 'invite' | 'accept' | 'decline' | 'track' | 'end'; song?: Song; text?: string };
+  /** Continuous listen-together lifecycle: invite, accept/decline, silent track update, companion pulse/keep, end. */
+  listen: { act: 'invite' | 'accept' | 'decline' | 'track' | 'end' | 'pulse' | 'keep'; song?: Song; text?: string; durationMin?: number };
   moment: { text: string; parts: Part[] };
   thread: { text: string; parts: Part[]; title: string; /** Shown instead of the name; who it really is stays between the story and its writer. */ alias?: string };
   comment: { text: string; to?: number; alias?: string; sticker?: string };
@@ -99,6 +99,7 @@ export interface ListenSession {
   song: Song;
   history: string[];
   note: string;
+  startedAt: number;
   at: number;
 }
 /** One thing in a room: a bubble, or a line in the middle that says what happened. */
@@ -249,18 +250,19 @@ export class Phone implements World {
       case 'listen': {
         const room = this.room(entry.room);
         if (!room) break;
-        const { act, song, text } = entry.body;
+        const { act, song, text, durationMin } = entry.body;
         if (act === 'invite' && song) {
           const invitePart: ListenPart = { ...song, t: 'listen' };
-          room.listen = { id: entry.id, state: 'invited', host: who, joined: who ? [who] : [], song, history: [songLabel(song)], note: '', at: entry.at };
+          room.listen = { id: entry.id, state: 'invited', host: who, joined: who ? [who] : [], song, history: [songLabel(song)], note: '', startedAt: 0, at: entry.at };
           this.line(room, entry, 'say', invitePart);
         } else if (act === 'accept' && room.listen && (room.listen.state === 'invited' || room.listen.state === 'active')) {
           const wasInvited = room.listen.state === 'invited';
           if (who && !room.listen.joined.includes(who)) room.listen.joined.push(who);
           room.listen.state = 'active';
+          if (!room.listen.startedAt) room.listen.startedAt = entry.at;
           room.listen.at = entry.at;
-          if (wasInvited) this.line(room, entry, 'listen', null, `${you(who)}接受了邀请，正在一起听`);
-          else if (room.group) this.line(room, entry, 'listen', null, `${you(who)}加入了一起听`);
+          if (wasInvited) this.line(room, entry, 'listen', null, `${you(who)}接受了邀请，正在一起听${text ? `：「${text}」` : ''}`);
+          else if (room.group) this.line(room, entry, 'listen', null, `${you(who)}加入了一起听${text ? `：「${text}」` : ''}`);
         } else if (act === 'decline' && room.listen && room.listen.state === 'invited') {
           room.listen.state = 'declined';
           room.listen.note = text ?? '';
@@ -274,13 +276,19 @@ export class Phone implements World {
           if (label && room.listen.history.at(-1) !== label) {
             room.listen.history = [...room.listen.history.filter((h) => h !== label), label].slice(-12);
           }
+        } else if (act === 'pulse' || act === 'keep') {
+          // Internal periodic companion check-in / silent acknowledgement: never renders in chat history.
         } else if (act === 'end' && room.listen && (room.listen.state === 'invited' || room.listen.state === 'active')) {
           const wasInvited = room.listen.state === 'invited';
           const count = room.listen.history.length;
+          const mins = !wasInvited ? (durationMin ?? (room.listen.startedAt ? Math.max(1, Math.round((entry.at - room.listen.startedAt) / 60_000)) : 0)) : 0;
+          const stats = [mins ? `共 ${mins} 分钟` : '', count > 1 ? `听了 ${count} 首` : ''].filter(Boolean).join('，');
           room.listen.state = 'ended';
           room.listen.note = text ?? '';
           room.listen.at = entry.at;
-          this.line(room, entry, 'listen', null, wasInvited ? `${you(who)}取消了一起听邀请` : `${you(who)}结束了一起听${count > 1 ? `（共听了 ${count} 首）` : ''}`);
+          this.line(room, entry, 'listen', null, wasInvited
+            ? `${you(who)}取消了一起听邀请`
+            : `${you(who)}结束了一起听${stats ? `（${stats}）` : ''}${text ? `：「${text}」` : ''}`);
         }
         break;
       }

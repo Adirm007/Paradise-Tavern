@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import type { Gift } from '../../shared/api';
-import { Listening } from './listening';
+import { formatElapsed, Listening, useClockTick } from './listening';
 import { kindOf } from '../../shared/art';
 import { useAsync } from '../../ui/parts/basic';
 import { Icon } from '../../ui/parts/Icon';
 import { desk } from '../../ui/store/desk';
-import { Action, Sheet, Tool, act, call, error, upload, usePhone, type ChatRoom } from './parts';
-import { isPodcast, type Song } from './world';
+import { Action, Face, Sheet, Tool, act, call, error, upload, usePhone, type ChatRoom } from './parts';
+import { isPodcast, ME, type Song } from './world';
 
 export function Track({ song }: { song: Song }) {
   return <><Icon name={isPodcast(song) ? 'sound' : 'music'}/><span>{isPodcast(song) && '播客 · '}{song.text}{song.by && ' · ' + song.by}</span></>;
@@ -36,26 +36,27 @@ export function Solo({ song }: { song: Song }) {
 }
 
 type Selection = number | 'music' | 'podcast';
-function Queue({ room, choose }: { room: ChatRoom; choose(value: Selection): void }) {
+function Queue({ room, choose, onChanged }: { room: ChatRoom; choose(value: Selection): void; onChanged?: () => void }) {
   const { data, name, close } = usePhone();
   const [url, link] = useState(''), [title, label] = useState('');
   const [episode, podcast] = useState(false), [by, credit] = useState('');
   const [shareOnly, setShareOnly] = useState(false);
   const { id } = room;
+  const peerLabel = room.group ? '大家' : name(room.id);
   const session = room.listen && (room.listen.state === 'invited' || room.listen.state === 'active') ? room.listen : null;
   const songs = data.rooms.find((r) => r.id === id)?.songs ?? [];
   const pick = async (raw: Omit<Song, 'by'>) => {
     const song: Song = { ...raw, by: by.trim(), ...(episode ? { episode: true } : {}) };
     if (shareOnly) {
-      await act<number>('queue', { id, song }, (number) => { choose(number); close(); });
+      await act<number>('queue', { id, song }, (number) => { choose(number); onChanged?.(); close(); });
       return;
     }
     if (session) {
       // Already in an active/invited listen-together session: silently switch track without posting a chat bubble.
-      await act('listen.track', { id, song }, () => { choose(0); close(); });
+      await act('listen.track', { id, song }, () => { choose(0); close(); desk.toast('info', `已切到「${song.text}」`); });
       return;
     }
-    await act<number>('listen.invite', { id, song }, () => { choose(0); close(); });
+    await act<number>('listen.invite', { id, song }, () => { choose(0); onChanged?.(); close(); desk.toast('good', `已向${peerLabel}发出一起听邀请`); });
   };
   const local = async (file: File) => {
     const part = await upload(file);
@@ -87,24 +88,34 @@ function Queue({ room, choose }: { room: ChatRoom; choose(value: Selection): voi
     </>}
   </Sheet>;
 }
-export function useMusic(room: ChatRoom) {
+export function useMusic(room: ChatRoom, onChanged?: () => void) {
   const { sheet, name } = usePhone();
   const [chosen, choose] = useState<Selection>(0);
   const session = room.listen && (room.listen.state === 'invited' || room.listen.state === 'active') ? room.listen : null;
+  const now = useClockTick(Boolean(session && !session.song.source && session.state === 'active'));
   const index = room.songs.findIndex((s) => s.id === chosen);
   const item = room.songs[index], next = room.songs.find((s, i) => i > index && !s.song.source);
-  const queue = () => sheet(<Queue room={room} choose={choose}/>);
-  const endSession = () => void act('listen.end', { id: room.id }, () => choose(0));
+  const peerLabel = room.group ? '大家' : name(room.id);
+  const peerAvatar = room.group ? room.members.find((m) => m !== ME) ?? room.id : room.id;
+  const queue = () => sheet(<Queue room={room} choose={choose} onChanged={onChanged}/>);
+  const endSession = () => void act<{ cancelled?: boolean } | null>('listen.end', { id: room.id }, (res) => {
+    choose(0);
+    onChanged?.();
+    desk.toast('info', (res?.cancelled ?? session?.state === 'invited') ? '已取消一起听邀请' : `已结束与${peerLabel}的一起听`);
+  });
 
   let player = null;
   if (typeof chosen === 'string' || session?.song.source) {
     const mode = typeof chosen === 'string' ? chosen : session!.song.source!;
-    player = <Listening key={`${room.id}:${mode}`} initial={mode} room={room} stop={() => choose(0)}/>;
+    player = <Listening key={`${room.id}:${mode}`} initial={mode} room={room} stop={() => choose(0)} onChanged={onChanged}/>;
   } else if (session) {
-    const peerLabel = room.group ? '大家' : name(room.id);
     const nextLocal = room.songs.find((s) => !s.song.source && s.song.text !== session.song.text);
-    player = <div className="pt-chat-music">
-      <button className="pt-chat-song" onClick={queue}><Icon name={isPodcast(session.song) ? 'sound' : 'music'} size={17}/><span>{session.song.text}<small>{session.state === 'invited' ? `已邀请${peerLabel}，等待同意…` : `正在与${peerLabel}一起听${session.song.by ? ' · ' + session.song.by : ''}`}</small></span></button>
+    const liveMeta = session.state === 'invited'
+      ? `已邀请${peerLabel}，等待同意…`
+      : `与${peerLabel}一起听 · ${formatElapsed(session.startedAt || session.at, now)}${session.song.by ? ' · ' + session.song.by : ''}`;
+    player = <div className={`pt-chat-music${session.state === 'active' ? ' is-live' : ''}`}>
+      {session.state === 'active' && <span className="pt-chat-pair" aria-hidden="true"><Face who={ME} size={24}/><Face who={peerAvatar} size={24}/></span>}
+      <button className="pt-chat-song" onClick={queue}><Icon name={isPodcast(session.song) ? 'sound' : 'music'} size={17}/><span>{session.song.text}<small>{liveMeta}</small></span></button>
       {session.state === 'active' && <Player key={`${session.id}:${session.song.text}:${session.song.file ?? ''}`} song={session.song} next={nextLocal ? () => void act('listen.track', { id: room.id, song: nextLocal.song }) : undefined}/>}
       {session.state === 'active' && nextLocal && <Tool icon="fast" title={isPodcast(nextLocal.song) ? '下一集' : '下一首'} tap={() => void act('listen.track', { id: room.id, song: nextLocal.song })}/>}
       <Tool icon="close" title={session.state === 'invited' ? '取消邀请' : '结束一起听'} tap={endSession}/>

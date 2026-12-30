@@ -9,6 +9,9 @@ const command = z.enum(['current', 'launch', 'play', 'pause', 'toggle', 'next', 
 const schema = z.object({
   installed: z.boolean(), running: z.boolean(), session: z.boolean(), title: z.string(), artist: z.string(), album: z.string(),
   state: z.string(), controls: z.array(command),
+  rootPid: z.number().int().nonnegative().optional().default(0),
+  position: z.number().nonnegative().optional().default(0),
+  duration: z.number().nonnegative().optional().default(0),
 });
 export type CloudState = z.infer<typeof schema>;
 export type CloudCommand = z.infer<typeof command>;
@@ -28,6 +31,18 @@ $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
 function Wait-MediaResult($task, $kind) {
   $asTask.MakeGenericMethod($kind).Invoke($null, @($task)).GetAwaiter().GetResult()
 }
+function Get-CloudRootPid {
+  $procs = @(Get-CimInstance Win32_Process -Filter "Name='cloudmusic.exe'" -ErrorAction SilentlyContinue)
+  if ($procs.Count -eq 0) { return 0 }
+  $ids = @{}
+  foreach ($p in $procs) { $ids[[int]$p.ProcessId] = $true }
+  foreach ($p in $procs) {
+    if (-not $ids.ContainsKey([int]$p.ParentProcessId)) { return [int]$p.ProcessId }
+  }
+  return [int]$procs[0].ProcessId
+}
+$script:cachedRootPid = 0
+$script:cachedRootAt = [DateTime]::MinValue
 function Read-CloudPlayer([string]$action) {
   $player = [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\cloudmusic.exe', '', $null)
   if (!$player) { $player = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\cloudmusic.exe', '', $null) }
@@ -38,9 +53,19 @@ function Read-CloudPlayer([string]$action) {
   }
   $manager = Wait-MediaResult ($managerType::RequestAsync()) $managerType
   $session = $manager.GetSessions() | Where-Object { $_.SourceAppUserModelId -match '(^|[\\!/])cloudmusic\.exe$|^NetEase[. _-]CloudMusic([._!]|$)' } | Select-Object -First 1
+  $running = [bool](Get-Process -Name cloudmusic -ErrorAction SilentlyContinue)
+  if ($running) {
+    if ($script:cachedRootPid -le 0 -or ([DateTime]::UtcNow - $script:cachedRootAt).TotalSeconds -ge 15) {
+      $script:cachedRootPid = Get-CloudRootPid
+      $script:cachedRootAt = [DateTime]::UtcNow
+    }
+  } else {
+    $script:cachedRootPid = 0
+  }
   $result = [ordered]@{
-    installed=$installed; running=[bool](Get-Process -Name cloudmusic -ErrorAction SilentlyContinue)
+    installed=$installed; running=$running
     session=[bool]$session; title=''; artist=''; album=''; state=''; controls=@()
+    rootPid=[int]$script:cachedRootPid; position=0; duration=0
   }
   if (!$session) {
     if ($action -notin 'current','launch') { throw '网易云音乐已断开，请先在客户端播放。' }
@@ -62,6 +87,13 @@ function Read-CloudPlayer([string]$action) {
   if (!$result.artist) { $result.artist = [string]$track.AlbumArtist }
   $result.album = [string]$track.AlbumTitle
   $result.state = [string]$info.PlaybackStatus
+  try {
+    $tl = $session.GetTimelineProperties()
+    if ($tl) {
+      $result.position = [math]::Max(0, [math]::Round($tl.Position.TotalSeconds, 1))
+      $result.duration = [math]::Max(0, [math]::Round($tl.EndTime.TotalSeconds, 1))
+    }
+  } catch {}
   $buttons = $info.Controls
   if ($buttons.IsPlayEnabled) { $result.controls += 'play' }
   if ($buttons.IsPauseEnabled) { $result.controls += 'pause' }

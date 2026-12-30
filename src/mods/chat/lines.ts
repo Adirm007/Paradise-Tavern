@@ -121,6 +121,7 @@ const VERBS: readonly [string, Make][] = [
     if (/^(?:同意|接受|加入|一起|好|行|来)$/.test(action)) return { kind: 'listen', who, room, body: { act: 'accept', ...(note ? { text: note } : {}) } };
     if (/^(?:拒绝|婉拒|不了|没空|不方便|改天)$/.test(action)) return { kind: 'listen', who, room, body: { act: 'decline', ...(note ? { text: note } : {}) } };
     if (/^(?:结束|退出|断开|关闭|不听了)$/.test(action)) return { kind: 'listen', who, room, body: { act: 'end', ...(note ? { text: note } : {}) } };
+    if (/^(?:继续|静听|继续听|听着|不打扰|安静听)$/.test(action)) return { kind: 'listen', who, room, body: { act: 'keep', ...(note ? { text: note } : {}) } };
     return null;
   }],
   ['群|建群|新群|拉群|创建群', ({ rest, room }, segments) => {

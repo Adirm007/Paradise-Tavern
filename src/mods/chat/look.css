@@ -241,6 +241,7 @@
 .pt-chat-transcript b { color: var(--pt-chat-blue); }
 
 .pt-chat-cloud { flex: none; padding: 9px 14px; background: var(--pt-chat-surface); border-bottom: 1px solid var(--pt-chat-line); font-size: 13px; max-height: 48%; overflow: auto; }
+.pt-chat-cloud.is-live, .pt-chat-music.is-live { background: color-mix(in srgb, var(--pt-chat-blue) 7%, var(--pt-chat-surface)); }
 .pt-chat-cloud .pt-chat-row { gap: 5px; padding: 4px 0; border: 0; justify-content: space-between; }
 .pt-chat-cloud .pt-chat-row i { background: #ce314a; color: white; width: 36px; height: 36px; margin-right: 6px; display: grid; place-items: center; border-radius: 12px; flex: none; }
 .pt-chat-cloud .pt-chat-row :is(b, small) { display: block; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
@@ -249,5 +250,18 @@
 .pt-chat-cloud .pt-chat-tool { flex: none; width: 32px; height: 32px; }
 .pt-chat-cloud :is([title="上一首"], [title="上一集"]) { transform: rotate(180deg); }
 .pt-chat-cloud :is([title="播放"], [title="暂停"]) { background: var(--pt-chat-soft); color: var(--pt-chat-blue); }
-.pt-chat-cloud [role="status"] { color: var(--pt-chat-blue); font-weight: 600; }
+.pt-chat-cloud [role="status"] { color: var(--pt-chat-blue); font-weight: 600; display: flex; align-items: center; gap: 6px; }
 .pt-chat-app .pt-chat-cloud select { width: auto; }
+.pt-chat-pair { display: inline-flex; align-items: center; flex: none; margin-right: 4px; }
+.pt-chat-pair .pt-chat-face { outline: 2px solid var(--pt-chat-surface); }
+.pt-chat-pair .pt-chat-face + .pt-chat-face { margin-left: -8px; }
+.pt-chat-live-meta { gap: 8px; flex-wrap: wrap; }
+.pt-chat-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--pt-chat-blue); flex: none; animation: pt-chat-pulse 1.8s ease-in-out infinite; }
+@keyframes pt-chat-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.78); } }
+.pt-chat-live-actions { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
+.pt-chat-audio-tag { font-style: normal; font-size: 11px; line-height: 1; padding: 3px 7px; border-radius: 999px; background: var(--pt-chat-soft); color: var(--pt-chat-blue); font-weight: 600; white-space: nowrap; }
+.pt-chat-audio-tag.is-ready { background: #dcfce7; color: #166534; }
+.pt-chat-audio-tag.is-dim { background: var(--pt-chat-bg); color: var(--pt-chat-muted); }
+.pt-chat-end-chip { font-size: 12px; padding: 3px 9px; border-radius: 8px; background: color-mix(in srgb, var(--pt-chat-red) 12%, var(--pt-chat-surface)); color: var(--pt-chat-red); font-weight: 600; white-space: nowrap; }
+.pt-chat-end-chip:hover { background: color-mix(in srgb, var(--pt-chat-red) 20%, var(--pt-chat-surface)); }
+.pt-chat-title-live { color: var(--pt-chat-blue); font-weight: 500; }

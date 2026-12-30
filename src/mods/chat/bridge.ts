@@ -10,6 +10,7 @@ import { affinityMode, affinitySummary, applyAffinity } from './affinity';
 import { enter, type Entered } from './enter';
 import { guideDoc } from './guide';
 import { LifeLedger } from './life';
+import { listenHub } from './listen-hub';
 import { readLines } from './lines';
 import { Log } from './log';
 import { ME, Phone, canHear, canSee, canSeeLike, gist, scopeOf, songLabel, type Bodies, type Entry, type Part } from './world';
@@ -19,7 +20,7 @@ const baseFields = [
   '好友 姓名｜备注 名字', '申请 姓名｜内容', '通过 姓名', '拒绝 姓名', '资料 姓名｜网名 名字｜签名 内容｜状态 内容',
   '群 群名｜成员、成员｜群主 姓名｜公告 内容', '进群 姓名 @ 群名', '退群 姓名 @ 群名',
   '消息 姓名 [@ 群名 | → 接收人] [回 #编号]｜内容｜表情 名称｜图 名称｜文件 文件名｜链接 URL｜语音 秒数 内容｜歌 歌名',
-  '已读 姓名', '稍后 姓名｜原因', '撤回 姓名 #编号', '撤下 #编号', '一起听 姓名 [@ 群名]｜同意/婉拒/结束｜附言',
+  '已读 姓名', '稍后 姓名｜原因', '撤回 姓名 #编号', '撤下 #编号', '一起听 姓名 [@ 群名]｜同意/婉拒/继续/结束｜附言',
   '动态 姓名｜内容｜图 名称｜仅 名单', '评论 [#编号] 姓名 [回 姓名]｜内容', '赞 [#编号] 名单',
   '帖子 版块｜作者 姓名 或 匿名 姓名｜标题 标题｜正文', '回帖 姓名｜内容',
   '近况 姓名｜在做 内容｜小事 内容｜心情 内容｜避重复 话题1、话题2',
@@ -44,7 +45,14 @@ export function contract(at: At, perspective?: string): Doc[] {
 }
 
 const name = (at: At, who: string) => who === ME ? at.cast.user : who;
-export const partsOf = (row: Entry): Part[] => row.kind === 'say' ? [row.body as Part] : (row.body as { parts?: Part[] }).parts ?? [];
+export const partsOf = (row: Entry): Part[] => {
+  if (row.kind === 'say') return [row.body as Part];
+  if (row.kind === 'listen') {
+    const song = (row.body as Bodies['listen']).song;
+    return song ? [song] : [];
+  }
+  return (row.body as { parts?: Part[] }).parts ?? [];
+};
 export const attached = (row: Entry): number[] => partsOf(row).flatMap((part) => 'file' in part && part.file ? [part.file] : []);
 const partText = (part: Part) => {
   const label = gist(part);
@@ -55,7 +63,7 @@ const partText = (part: Part) => {
   return ['poll', 'money', 'call', 'article'].includes(part.t) ? JSON.stringify(part) : label;
 };
 const privateKinds = new Set(['label', 'offer', 'tended', 'app', 'wake']);
-interface Context { perspective: string; world: boolean; talk: boolean; ids: number[]; visible: number[] }
+interface Context { perspective: string; world: boolean; talk: boolean; ids: number[]; visible: number[]; clips?: { room: string; path: string }[] }
 const order = (at: At): Context | null => at.backstage && at.about ? JSON.parse(at.about) as Context : null;
 
 /** Reconstruct membership at delivery. Joining a group later does not unlock earlier conversations. */
@@ -120,12 +128,17 @@ export function events(at: At, rows: Entry[], phone: Phone, viewer?: string): Do
       if (row.kind === 'say') value = line?.line.recalled ? '已撤回' : partText(row.body as Part);
       if (row.kind === 'listen') {
         const listen = row.body as Bodies['listen'];
-        if (listen.act === 'track') return [];
-        value = listen.act === 'invite' && listen.song
-          ? `[一起听邀请] ${songLabel(listen.song)}`
-          : listen.act === 'accept' ? '同意了一起听'
-          : listen.act === 'decline' ? `婉拒了一起听${listen.text ? `：${listen.text}` : ''}`
-          : '结束了一起听';
+        if (listen.act === 'track' || listen.act === 'keep') return [];
+        if (listen.act === 'pulse') {
+          if (!viewer) return [];
+          value = '[定时陪听] 已持续一起听中，可按真实听感自然搭话，或写「一起听 姓名｜继续」安静听歌';
+        } else {
+          value = listen.act === 'invite' && listen.song
+            ? `[一起听邀请] ${songLabel(listen.song)}`
+            : listen.act === 'accept' ? '同意了一起听'
+            : listen.act === 'decline' ? `婉拒了一起听${listen.text ? `：${listen.text}` : ''}`
+            : `结束了一起听${listen.durationMin ? `（共 ${listen.durationMin} 分钟）` : ''}`;
+        }
       }
     }
     if (post) {
@@ -216,6 +229,7 @@ function pending(log: Log) {
   const jobs: { row: Entry; viewer: string }[] = [];
   const then = new Phone(name => log.story.memory.called(log.head, name));
   for (const row of entries) {
+    const prevListenState = row.kind === 'listen' ? then.rooms.get(row.room)?.listen?.state : undefined;
     then.take(row);
     if (row.id <= legacy) continue;
     if (row.kind === 'wake') {
@@ -223,7 +237,11 @@ function pending(log: Log) {
       continue;
     }
     if (row.src !== 'player' || privateKinds.has(row.kind) || row.kind === 'recall' || row.kind === 'remove') continue;
-    if (row.kind === 'listen' && (row.body as Bodies['listen']).act !== 'invite') continue;
+    if (row.kind === 'listen') {
+      const act = (row.body as Bodies['listen']).act;
+      const shouldNotify = act === 'invite' || act === 'pulse' || (act === 'end' && prevListenState === 'active');
+      if (!shouldNotify) continue;
+    }
     const target = (row.body as { to?: unknown }).to;
     const publicBoard = row.kind === 'thread' || phone.posts.get(row.ref)?.kind === 'thread' || phone.comments.get(row.ref)?.post.kind === 'thread';
     const audience = publicBoard ? new Set([PUBLIC]) : new Set([...then.people.keys(), row.who, typeof target === 'string' ? target : '']);
@@ -370,6 +388,7 @@ export function brief(at: At): Brief | null {
     待送达: events(at, log.coming().filter(row => row.who === perspective), log.whole(), perspective).map(doc => doc.text),
   };
 
+  const deliveredClips: { room: string; path: string }[] = [];
   if (perspective === PUBLIC) {
     const friends = [...phone.people.values()].filter((a) => a.friend && !a.blocked && !a.gone);
     if (friends.length) {
@@ -394,14 +413,39 @@ export function brief(at: At): Brief | null {
     }
     const aff = affinitySummary(at, perspective);
     if (aff) summary.好感现况 = aff;
+    const pulseRooms = new Set(fresh.filter((r) => r.kind === 'listen' && (r.body as Bodies['listen']).act === 'pulse').map((r) => r.room));
     const listening = [...phone.rooms.values()]
       .filter((r) => (r.id === perspective || (r.group && r.members.includes(perspective))) && r.listen && (r.listen.state === 'invited' || r.listen.state === 'active'))
-      .map((r) => ({
-        会话: r.group ? `群「${r.name}」` : '私聊',
-        状态: r.listen!.state === 'invited' ? '待你同意' : '进行中',
-        当前曲目: songLabel(r.listen!.song),
-        ...(r.listen!.history.length > 1 ? { 最近切过: r.listen!.history.slice(-5) } : {}),
-      }));
+      .map((r) => {
+        const listen = r.listen!;
+        const mins = listen.state === 'active' && listen.startedAt ? Math.max(1, Math.round((Date.now() - listen.startedAt) / 60_000)) : 0;
+        let audioInfo: unknown;
+        if (listen.song.file) {
+          const gift = at.story.exchange.get(listen.song.file);
+          if (gift?.path) audioInfo = { 路径: gift.path, 说明: '本地真实音频文件，请先用查看文件工具收听再评价，严禁凭歌名编造听感' };
+        } else if (listen.song.source) {
+          const clip = listenHub.clipFor(at.story.id, r.id, listen.song);
+          if (clip) {
+            if (!clip.heardAt || Date.now() - clip.heardAt >= 75_000 || pulseRooms.has(r.id)) {
+              deliveredClips.push({ room: r.id, path: clip.path });
+              audioInfo = { 路径: clip.path, 时长秒: Math.round(clip.seconds), 说明: '从网易云实时采集的真实音频切片，请先用查看文件工具打开收听再自然反应，勿凭歌名瞎猜' };
+            } else {
+              audioInfo = '同曲目刚听过，无需重复读音频';
+            }
+          } else {
+            audioInfo = '暂无音频样本（可能暂停、静音、刚切歌或未开启真听采样）——严禁凭歌名编造旋律、唱腔或编曲细节';
+          }
+        }
+        return {
+          会话: r.group ? `群「${r.name}」` : '私聊',
+          状态: listen.state === 'invited' ? '待你同意' : '进行中',
+          当前曲目: songLabel(listen.song),
+          ...(mins ? { 已一起听: `${mins} 分钟` } : {}),
+          ...(listen.history.length > 1 ? { 最近切过: listen.history.slice(-5) } : {}),
+          ...(pulseRooms.has(r.id) ? { 触发: '定时陪听（有感而发聊 1~2 句，没必要硬聊就写「一起听 你的名字｜继续」）' } : {}),
+          ...(audioInfo ? { 真实音频样本: audioInfo } : {}),
+        };
+      });
     if (listening.length) summary.一起听 = listening.length === 1 ? listening[0] : listening;
   }
 
@@ -412,7 +456,7 @@ export function brief(at: At): Brief | null {
   const reads = ['beliefs', 'relations', ...lore.reads, ...selectedMems.map(m => `mem:${m.id}`), ...[...new Set([...visible, ...ids])].map(id => `message:${id}`)];
   if (scene) reads.push(`turn:${scene.turn}`);
   return { docs: [deskDoc('chat'), ...contract(at, perspective), ...context], parts, hand: 'op "say", text: string',
-    about: JSON.stringify({ ids, visible, perspective, world, talk } satisfies Context), perspective, deps: { reads, writes: [] } };
+    about: JSON.stringify({ ids, visible, perspective, world, talk, ...(deliveredClips.length ? { clips: deliveredClips } : {}) } satisfies Context), perspective, deps: { reads, writes: [] } };
 }
 
 export async function tool(at: At, call: ModCall): Promise<Told> {
@@ -464,5 +508,9 @@ export async function tool(at: At, call: ModCall): Promise<Told> {
     const result = await applyAffinity(at, req);
     if (result.note) affinityNotes.push(result.note);
   }
+  if (info?.clips?.length) {
+    for (const c of info.clips) listenHub.markHeard(story.id, c.room, c.path);
+  }
+  listenHub.sync(at);
   return { text: [`已记 ${settled.out.rows.length} 条`, ...affinityNotes, ...settled.reasons].join('\n'), done: Boolean(info && !settled.out.refused.length) };
 }

@@ -5,15 +5,17 @@ import { GiftView, useArt, useProp } from '../../ui/parts/art';
 import { useAsync } from '../../ui/parts/basic';
 import { Icon, type IconName } from '../../ui/parts/Icon';
 import { desk } from '../../ui/store/desk';
-import type { Snapshot } from './panel';
+import type { Snapshot, status } from './panel';
 import { Avatar } from './avatar';
 import { Solo } from './music';
 import { ME, gist, isPodcast, type Line, type ListenSession, type Part } from './world';
 
 export type ChatRoom = Snapshot['rooms'][number];
+export type ListeningInfo = ReturnType<typeof status>['listening'][number];
 export interface Screen {
   data: Snapshot; user: string; name(who: string): string; open(who: string): void; profile(who: string): void;
   sheet(node: ReactNode): void; close(): void; go(tab: string): void; typing: string; holding: boolean;
+  listening: ListeningInfo[];
 }
 export const Context = createContext<Screen>(null!);
 export const usePhone = () => useContext(Context);

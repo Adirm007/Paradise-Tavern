@@ -165,9 +165,11 @@ test('通讯 · 唯一默认主题，编辑、保存、导出、重新导入，�
   await room.chrome.files("document.querySelector('.pt-chat-sheet input[type=file]')", 'panel', [fixture]);
   await has('.pt-chat-board', '一起听邀请 · 静音');
   await has('.pt-chat-music', '等待同意');
-  await tell('一起听 阿棠｜同意');
+  await tell('一起听 阿棠｜同意｜行啊，刚戴上耳机');
   await room.until("document.querySelector('.pt-chat-player audio')?.currentTime > 0", '同意后本地音频解码播放');
   await has('.pt-chat-board', '阿棠接受了邀请，正在一起听');
+  await has('.pt-chat-board', '行啊，刚戴上耳机');
+  assert.ok(await room.ui("!!document.querySelector('.pt-chat-music .pt-chat-pair')"), '显示双人头像');
   await room.fits('music');
   const countBeforeSwitch = await room.ui("document.querySelectorAll('.pt-chat-board .pt-chat-bubble').length");
   await room.tap('.pt-chat-talk [aria-label="一起听"]');
@@ -182,7 +184,7 @@ test('通讯 · 唯一默认主题，编辑、保存、导出、重新导入，�
   assert.equal(await room.ui("document.querySelectorAll('.pt-chat-board .pt-chat-bubble').length"), countBeforeSwitch, '切歌不往聊天区弹新气泡');
   await room.fits('episode');
   await room.tap('[aria-label="结束一起听"]');
-  await has('.pt-chat-board', '结束了一起听（共听了 2 首）');
+  await has('.pt-chat-board', '听了 2 首');
   await room.tap('.pt-chat-talk [aria-label="故事通话"]');
   await room.write('.pt-chat-sheet textarea', '我到站了');
   await room.tap('.pt-chat-sheet button', { text: '说话' });

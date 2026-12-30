@@ -136,7 +136,13 @@ export function enter(at: At, { drafts, unread }: Written, how: { by: By; pace: 
       const place = room ? group(room) : phone.rooms.get(from);
       if (!place) return '没有这个对话';
       const act = String(body.act ?? '') as Bodies['listen']['act'];
-      if (!['accept', 'decline', 'end'].includes(act)) return '一起听操作只能是同意、婉拒或结束';
+      if (!['accept', 'decline', 'end', 'keep'].includes(act)) return '一起听操作只能是同意、婉拒、继续或结束';
+      if (act === 'keep') {
+        if (place.listen?.state !== 'active') return '当前没有进行中的一起听';
+        put('listen', from, { act: 'keep' }, { room: place.id });
+        if (body.text) put('say', from, { t: 'text', text: String(body.text) }, { room: place.id });
+        return;
+      }
       if (!place.listen || (act !== 'end' && place.listen.state !== 'invited' && !(act === 'accept' && place.group && place.listen.state === 'active'))) {
         return '当前没有等待回应的一起听邀请';
       }
@@ -144,7 +150,13 @@ export function enter(at: At, { drafts, unread }: Written, how: { by: By; pace: 
         const last = place.lines.filter((line) => line.who === ME).at(-1);
         if (last && (place.read[from] ?? 0) < last.id) put('read', from, {}, { room: place.id, ref: last.id });
       }
-      put('listen', from, { act, ...(body.text ? { text: String(body.text) } : {}) }, { room: place.id });
+      const note = body.text ? String(body.text) : '';
+      if (act === 'accept' || act === 'end') {
+        put('listen', from, { act }, { room: place.id });
+        if (note) put('say', from, { t: 'text', text: note }, { room: place.id });
+      } else {
+        put('listen', from, { act, ...(note ? { text: note } : {}) }, { room: place.id });
+      }
     },
     group: ({ body }, from) => {
       const name = nameOf(String(body.name));

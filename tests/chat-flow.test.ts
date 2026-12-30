@@ -7,6 +7,7 @@ import { Errands } from '../src/server/errands';
 import { Post } from '../src/server/post';
 import { chat } from '../src/mods/chat';
 import { detect } from '../src/mods/chat/adapt';
+import { listenHub } from '../src/mods/chat/listen-hub';
 import { Log } from '../src/mods/chat/log';
 import type { Snapshot } from '../src/mods/chat/panel';
 import { FakeHost } from './host';
@@ -527,55 +528,114 @@ test('跨卡通用智能好感对接：自动避开派生表、日常平滑蓄�
 });
 
 
-test('一起听邀请同意制：切歌静默同步不刷气泡不唤醒后台，聊天自然携带当前曲目，直到主动结束', async () => {
+test('一起听完整闭环：邀请附言气泡、真听音频切片递送、定时陪听、静默切歌、本地音频附件与结束收尾', async () => {
   const { engine, story, call, view, log } = await open();
   const { backstage } = engine.mods;
-  await call('add', ['阿棠']);
+  const fsMod = await import('node:fs');
+  let cloudTitle = '潜在的なアイ';
+  let cloudArtist = '13.3g';
+  listenHub.setHooks({
+    cloud: async () => ({
+      installed: true, running: true, session: true,
+      title: cloudTitle, artist: cloudArtist, album: '', state: 'Playing',
+      controls: ['pause', 'next', 'previous'], rootPid: 1234, position: 12, duration: 210,
+    }),
+    snap: async (_sid, _rid, outPath) => {
+      const wav = Buffer.alloc(44 + 32000, 0x10);
+      fsMod.writeFileSync(outPath, wav);
+      return { ok: true, path: outPath, bytes: wav.length, seconds: 10, activeSeconds: 9.5, rms: 0.12 };
+    },
+  });
+  try {
+    await call('add', ['阿棠']);
 
-  // 1. Player sends a listen-together invite (one invite card, triggers character response).
-  await call('listen.invite', { id: '阿棠', song: { t: 'song', text: '潜在的なアイ', by: '13.3g', source: 'music' } });
-  let room = (await view()).rooms.find((r) => r.id === '阿棠')!;
-  assert.equal(room.size, 1);
-  assert.equal(room.listen?.state, 'invited');
-  assert.equal(room.listen?.song.text, '潜在的なアイ');
+    // 0. Cancelling an unaccepted invite does not notify the agent.
+    await call('listen.invite', { id: '阿棠', song: { t: 'song', text: '临时测试', by: '路人', source: 'music' } });
+    const cancelRes = await call('listen.end', { id: '阿棠' }) as { cancelled?: boolean };
+    assert.equal(cancelRes?.cancelled, true);
+    let room = (await view()).rooms.find((r) => r.id === '阿棠')!;
+    assert.equal(room.listen?.state, 'ended');
+    assert.match(room.last?.note ?? '', /取消了一起听邀请/);
 
-  // 2. Character sees the invite and accepts (plus a casual reply).
-  const inviteOrder = backstage.order(story, 'chat', 'listen-tang')!;
-  const inviteBrief = (await engine.modTool('chat', { op: 'open' }, inviteOrder.order) as { text: string }).text;
-  assert.match(inviteBrief, /\[一起听邀请\] 潜在的なアイ · 13\.3g/);
-  assert.match(inviteBrief, /"状态":"待你同意"/);
-  await engine.modTool('chat', { op: 'say', text: '一起听 阿棠｜同意\n消息 阿棠｜行啊，刚戴上耳机' }, inviteOrder.order);
-  log().release();
-  room = (await view()).rooms.find((r) => r.id === '阿棠')!;
-  assert.equal(room.listen?.state, 'active');
-  const sizeAfterAccept = room.size;
+    // 1. Player sends a listen-together invite (one invite card, triggers character response).
+    await call('listen.invite', { id: '阿棠', song: { t: 'song', text: '潜在的なアイ', by: '13.3g', source: 'music' } });
+    await listenHub.pollCloud(story.id);
+    room = (await view()).rooms.find((r) => r.id === '阿棠')!;
+    assert.equal(room.listen?.state, 'invited');
+    assert.equal(room.listen?.song.text, '潜在的なアイ');
 
-  // 3. Switching songs multiple times updates state silently: ZERO new chat bubbles and ZERO backstage wakeups.
-  await call('listen.track', { id: '阿棠', song: { t: 'song', text: 'THERE IS A REASON', by: '鈴木このみ', source: 'music' } });
-  await call('listen.track', { id: '阿棠', song: { t: 'song', text: 'THERE IS A REASON', by: '鈴木このみ', source: 'music' } });
-  await call('listen.track', { id: '阿棠', song: { t: 'song', text: '夜に駆ける', by: 'YOASOBI', source: 'music' } });
-  room = (await view()).rooms.find((r) => r.id === '阿棠')!;
-  assert.equal(room.size, sizeAfterAccept, '切歌绝不向聊天区刷出任何新气泡或系统提示');
-  assert.equal(room.listen?.song.text, '夜に駆ける');
-  assert.deepEqual(room.listen?.history, ['潜在的なアイ · 13.3g', 'THERE IS A REASON · 鈴木このみ', '夜に駆ける · YOASOBI']);
-  assert.equal(backstage.order(story, 'chat', 'listen-tang'), null, '切歌不触发多余后台调用');
+    // 2. Character sees the invite (including real captured WAV clip!) and accepts with an inline reply.
+    const inviteOrder = backstage.order(story, 'chat', 'listen-tang')!;
+    const inviteBrief = (await engine.modTool('chat', { op: 'open' }, inviteOrder.order) as { text: string }).text;
+    assert.match(inviteBrief, /\[一起听邀请\] 潜在的なアイ · 13\.3g/);
+    assert.match(inviteBrief, /"状态":"待你同意"/);
+    assert.match(inviteBrief, /真实音频样本[\s\S]*\.wav/, '简报携带网易云真实采音 WAV 路径');
+    await engine.modTool('chat', { op: 'say', text: '一起听 阿棠｜同意｜行啊，刚戴上耳机' }, inviteOrder.order);
+    log().release();
+    room = (await view()).rooms.find((r) => r.id === '阿棠')!;
+    assert.equal(room.listen?.state, 'active');
+    assert.ok(room.listen!.startedAt > 0);
+    assert.equal(room.last?.part?.text, '行啊，刚戴上耳机', '同意附言作为真实气泡展示，不再被吞掉');
+    const sizeAfterAccept = room.size;
 
-  // 4. Normal chat during listen-together naturally carries the current track in the brief.
-  await call('send', { id: '阿棠', parts: ['这首节奏好快'] });
-  const chatOrder = backstage.order(story, 'chat', 'listen-tang')!;
-  const chatBrief = (await engine.modTool('chat', { op: 'open' }, chatOrder.order) as { text: string }).text;
-  assert.match(chatBrief, /"状态":"进行中"/);
-  assert.match(chatBrief, /"当前曲目":"夜に駆ける · YOASOBI"/);
-  await engine.modTool('chat', { op: 'say', text: '消息 阿棠 → 林越 回 #1｜确实挺上头' }, chatOrder.order);
-  log().release();
-  // Verify the `→ 收件人 回 #编号` bug fix puts the reply in the right room, never a ghost `阿棠&林越 回` room.
-  assert.equal(log().phone().rooms.has('阿棠&林越 回'), false);
-  assert.ok((await view()).rooms.find((r) => r.id === '阿棠')!.last?.part?.text?.includes('确实挺上头'));
+    // 3. Server-side cloud polling detects track switches silently: ZERO new bubbles and ZERO wakeups.
+    cloudTitle = 'THERE IS A REASON';
+    cloudArtist = '鈴木このみ';
+    await listenHub.pollCloud(story.id);
+    cloudTitle = '夜に駆ける';
+    cloudArtist = 'YOASOBI';
+    await listenHub.pollCloud(story.id);
+    room = (await view()).rooms.find((r) => r.id === '阿棠')!;
+    assert.equal(room.size, sizeAfterAccept, '后台切歌绝不向聊天区刷出任何新气泡或系统提示');
+    assert.equal(room.listen?.song.text, '夜に駆ける');
+    assert.deepEqual(room.listen?.history, ['潜在的なアイ · 13.3g', 'THERE IS A REASON · 鈴木このみ', '夜に駆ける · YOASOBI']);
+    assert.equal(backstage.order(story, 'chat', 'listen-tang'), null, '切歌不触发多余后台调用');
 
-  // 5. Ending listen-together closes the session cleanly without waking the agent.
-  await call('listen.end', { id: '阿棠' });
-  room = (await view()).rooms.find((r) => r.id === '阿棠')!;
-  assert.equal(room.listen?.state, 'ended');
-  assert.match(room.last?.note ?? '', /结束了一起听（共听了 3 首）/);
-  assert.equal(backstage.order(story, 'chat', 'listen-tang'), null);
+    // 4. Periodic companion check-in wakes the character silently with the latest audio clip; character can reply 继续 without chatting.
+    const pulsed = await listenHub.checkCompanion(story.id, true);
+    assert.equal(pulsed, true);
+    assert.equal((await view()).rooms.find((r) => r.id === '阿棠')!.size, sizeAfterAccept, '定时陪听脉冲不在聊天区显示任何提示');
+    const pulseOrder = backstage.order(story, 'chat', 'listen-tang')!;
+    const pulseBrief = (await engine.modTool('chat', { op: 'open' }, pulseOrder.order) as { text: string }).text;
+    assert.match(pulseBrief, /定时陪听/);
+    assert.match(pulseBrief, /夜に駆ける · YOASOBI/);
+    assert.match(pulseBrief, /真实音频样本[\s\S]*\.wav/);
+    await engine.modTool('chat', { op: 'say', text: '一起听 阿棠｜继续' }, pulseOrder.order);
+    log().release();
+    assert.equal((await view()).rooms.find((r) => r.id === '阿棠')!.size, sizeAfterAccept, '角色选「继续」安静听歌时不发多余消息');
+
+    // 5. Normal chat during listen-together carries current track and fixes → 收件人 回 #编号.
+    await call('send', { id: '阿棠', parts: ['这首节奏好快'] });
+    const chatOrder = backstage.order(story, 'chat', 'listen-tang')!;
+    const chatBrief = (await engine.modTool('chat', { op: 'open' }, chatOrder.order) as { text: string }).text;
+    assert.match(chatBrief, /"状态":"进行中"/);
+    assert.match(chatBrief, /"当前曲目":"夜に駆ける · YOASOBI"/);
+    await engine.modTool('chat', { op: 'say', text: '消息 阿棠 → 林越 回 #1｜确实挺上头' }, chatOrder.order);
+    log().release();
+    assert.equal(log().phone().rooms.has('阿棠&林越 回'), false);
+    assert.ok((await view()).rooms.find((r) => r.id === '阿棠')!.last?.part?.text?.includes('确实挺上头'));
+
+    // 6. Ending an active listen-together notifies the character to wrap up naturally and stops capture/clips.
+    const endRes = await call('listen.end', { id: '阿棠' }) as { cancelled?: boolean; tracks?: number };
+    assert.equal(endRes?.cancelled, false);
+    assert.equal(endRes?.tracks, 3);
+    room = (await view()).rooms.find((r) => r.id === '阿棠')!;
+    assert.equal(room.listen?.state, 'ended');
+    assert.match(room.last?.note ?? '', /结束了一起听.*听了 3 首/);
+    const endOrder = backstage.order(story, 'chat', 'listen-tang')!;
+    assert.ok(endOrder, '结束进行中的一起听会通知对方自然收尾');
+    await engine.modTool('chat', { op: 'say', text: '消息 阿棠｜行，那我也摘耳机了' }, endOrder.order);
+    log().release();
+    assert.equal((await view()).rooms.find((r) => r.id === '阿棠')!.last?.part?.text, '行，那我也摘耳机了');
+
+    // 7. Local audio file invite passes the real file path to the character for direct listening.
+    const audioGift = story.exchange.put({ name: '夜曲.wav', mime: 'audio/wav', data: Buffer.alloc(64, 0x20) });
+    await call('listen.invite', { id: '阿棠', song: { t: 'song', text: '夜曲', by: '本地', file: audioGift.id } });
+    const localOrder = backstage.order(story, 'chat', 'listen-tang')!;
+    const localBrief = (await engine.modTool('chat', { op: 'open' }, localOrder.order) as { text: string }).text;
+    assert.match(localBrief, /夜曲\.wav/, '本地音频一起听邀请把真实文件路径交给角色真听');
+    await call('listen.end', { id: '阿棠' });
+  } finally {
+    listenHub.reset();
+  }
 });

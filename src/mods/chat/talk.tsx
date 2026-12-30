@@ -127,14 +127,14 @@ const positions = new Map<string, number>();
 export function Talk({ room, back }: { room: ChatRoom; back(): void }) {
   const { data, name, profile, sheet, close, typing, holding } = usePhone();
   const { id, flags, group, members } = room;
-  const music = useMusic(room);
+  const key = desk.get().story!.id + ':' + id;
+  const music = useMusic(room, () => positions.delete(key));
   const [draft, setDraft] = useState(flags.draft ?? ''), [quote, quoteLine] = useState<Line>();
   const [query, find] = useState(''), [search, setSearch] = useState(false);
   const [count, show] = useState(50), [selected, select] = useState<number[]>([]);
   const [menu, setMenu] = useState(0);
   const box = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null);
   const anchor = useRef(0), press = useRef<number>(0), heldAt = useRef(0);
-  const key = desk.get().story!.id + ':' + id;
   const { value, problem } = useAsync(async () => room.size ? await call<{ lines: Line[]; more: boolean }>('lines', { id, count, query }) : { lines: [], more: false }, [id, count, query, data]);
   const lines = value?.lines ?? [];
   useLayoutEffect(() => {
@@ -169,7 +169,7 @@ export function Talk({ room, back }: { room: ChatRoom; back(): void }) {
   return <section className="pt-chat-talk" data-wall={flags.wallpaper || ''}>
     <div className="pt-chat-head"><span className="pt-chat-back"><Tool icon="left" title="返回" tap={back}/></span>
       <button className="pt-chat-title" onClick={() => group ? sheet(<Info room={room}/>) : profile(id)}><b>{talkName}</b>
-        {typing === id ? <small>正在输入…</small> : !!detail?.status && <small>{detail.status}</small>}</button>
+        {typing === id ? <small>正在输入…</small> : room.listen?.state === 'active' ? <small className="pt-chat-title-live">正在一起听 · {room.listen.song.text}</small> : !!detail?.status && <small>{detail.status}</small>}</button>
       <Tool icon="call" title="故事通话" tap={() => sheet(<PhoneCall room={room}/>)}/>
       <Tool icon="music" title="一起听" tap={music.queue}/>
       <Tool icon="search" title="搜索聊天记录" tap={() => { find(''); setSearch(!search); }}/>

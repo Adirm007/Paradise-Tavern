@@ -4,6 +4,7 @@ import { adaptation, changeMode, importHistory } from './adapt';
 import { listAffinities } from './affinity';
 import { cloud } from './cloud';
 import { LifeLedger } from './life';
+import { listenHub } from './listen-hub';
 import { wallets, transfer } from './wallet';
 import { Log } from './log';
 import { ME, nameOf, type Bodies, type Kind, type Room, type Song } from './world';
@@ -32,12 +33,30 @@ function inbox(at: At) {
   return { log, phone, rooms, local, asks, news, unread };
 }
 export function status(at: At) {
+  listenHub.sync(at);
   const { log, phone, unread } = inbox(at);
   const card = adaptation(at);
   const coming = log.coming().find((row) => row.kind === 'say' && row.who !== ME && phone.rooms.get(row.room)?.mine);
   const listening = [...phone.rooms.values()]
-    .filter((r) => r.mine && r.listen && (r.listen.state === 'active' || (r.listen.state === 'invited' && r.listen.host === ME)) && r.listen.song.source)
-    .map((r) => ({ room: r.id, mode: r.listen!.song.source!, state: r.listen!.state, title: r.listen!.song.text, by: r.listen!.song.by }));
+    .filter((r) => r.mine && r.listen && (r.listen.state === 'active' || (r.listen.state === 'invited' && r.listen.host === ME)))
+    .map((r) => {
+      const listen = r.listen!;
+      const av = listenHub.roomView(at, r);
+      return {
+        room: r.id,
+        mode: listen.song.source ?? 'local',
+        state: listen.state,
+        title: listen.song.text,
+        by: listen.song.by,
+        startedAt: listen.startedAt,
+        tracks: listen.history.length,
+        audioState: av.audioState,
+        playing: av.playing,
+        clipSeconds: av.clipSeconds,
+        position: av.position,
+        duration: av.duration,
+      };
+    });
   return { app: phone.app || '通讯', unread, mark: log.mark() + ':' + at.story.db.pref('mods:rev') + ':' + card.mode, omitPanels: card.panels, mode: card.mode, typed: coming && coming.at - Date.now() < 6500 ? coming.room : '', holding: at.holding, listening, staffed: at.staffed };
 }
 function snapshot(at: At) {
@@ -92,7 +111,8 @@ export function panel(at: At, op: string, input: unknown) {
     if (gift.token !== 'mod:chat' && (!gift.turn || !story.db.chain(head).includes(gift.turn))) fail('找不到附件');
     return { ...gift, path: '' };
   }
-  let ring = false, immediate = false;
+  let ring = false, immediate = false, ringDelay: number | null = null;
+  let primeRoom = '', endRoom = '';
   const delaySec = Number(at.settings.delay ?? 8);
   const delayMs = Math.round(Math.max(0, Math.min(60, Number.isFinite(delaySec) ? delaySec : 8)) * 1000);
   const clock = log.clock();
@@ -186,6 +206,7 @@ export function panel(at: At, op: string, input: unknown) {
           sent = put('say', part, ME, id, i ? 0 : quote);
         });
         if (fast) immediate = true;
+        if (phone.rooms.get(id)?.listen?.state === 'active' && phone.rooms.get(id)?.listen?.song.source) primeRoom = id;
         if (op === 'queue') return sent;
         break;
       }
@@ -195,6 +216,7 @@ export function panel(at: At, op: string, input: unknown) {
         const part = keepPart(at, song);
         if (part.t !== 'song') fail('请选择音乐或播客');
         const sent = put('listen', { act: 'invite', song: part as Song }, ME, id);
+        if ((part as Song).source) primeRoom = id;
         return sent;
       }
       case 'listen.track': {
@@ -208,6 +230,7 @@ export function panel(at: At, op: string, input: unknown) {
         const cur = target.listen.song;
         if (cur.text === nextSong.text && cur.by === nextSong.by && cur.source === nextSong.source && cur.episode === nextSong.episode && cur.file === nextSong.file && cur.url === nextSong.url) return null;
         log.add({ kind: 'listen', who: ME, room: id, ref: target.listen.id, body: { act: 'track', song: nextSong }, vis: '', clock, src: 'player' });
+        if (nextSong.source) primeRoom = id;
         ring = false;
         break;
       }
@@ -216,9 +239,18 @@ export function panel(at: At, op: string, input: unknown) {
         checkContact(id);
         const target = phone.rooms.get(id);
         if (!target?.listen || (target.listen.state !== 'invited' && target.listen.state !== 'active')) return null;
-        log.add({ kind: 'listen', who: ME, room: id, ref: target.listen.id, body: { act: 'end' }, vis: '', clock, src: 'player' });
-        ring = false;
-        break;
+        const wasActive = target.listen.state === 'active';
+        const durationMin = wasActive && target.listen.startedAt ? Math.max(1, Math.round((Date.now() - target.listen.startedAt) / 60_000)) : 0;
+        const tracks = target.listen.history.length;
+        log.add({ kind: 'listen', who: ME, room: id, ref: target.listen.id, body: { act: 'end', ...(durationMin ? { durationMin } : {}) }, vis: '', clock, src: 'player' });
+        endRoom = id;
+        if (wasActive) {
+          ring = true;
+          ringDelay = Math.min(delayMs, 2500);
+        } else {
+          ring = false;
+        }
+        return { cancelled: !wasActive, durationMin, tracks };
       }
       case 'pat': {
         const { id, to } = z.object({ id: room, to: text }).parse(input);
@@ -246,7 +278,10 @@ export function panel(at: At, op: string, input: unknown) {
     }
     return null;
   });
+  if (endRoom) listenHub.stopRoom(at, endRoom);
+  else if (primeRoom) listenHub.primeClip(at, primeRoom, 0);
+  else listenHub.sync(at);
   at.touch();
-  if (ring) at.ring(immediate ? 0 : delayMs);
+  if (ring) at.ring(immediate ? 0 : (ringDelay ?? delayMs));
   return result;
 }
