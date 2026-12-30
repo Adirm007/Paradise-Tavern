@@ -20,6 +20,8 @@ export function Add({ group = false, known = '' }: { group?: boolean; known?: st
 export function Profile({ who }: { who: string }) {
   const { data, name, user, open, sheet, close } = usePhone();
   const p = data.people.find((p) => p.name === who);
+  const affinity = data.affinities?.find((a) => a.who === who);
+  const life = data.life?.[who];
   const self = who === ME;
   const [remark, setRemark] = useState(p?.remark || ''), [tags, setTags] = useState(p?.tags.join('、') || '');
   const [star, setStar] = useState(Boolean(p?.star)), [confirm, setConfirm] = useState(false);
@@ -34,6 +36,8 @@ export function Profile({ who }: { who: string }) {
       <Action tap={() => void act('profile', me, close)}>保存资料</Action>
     </> : <>
       {p?.sign && <p>{p.sign}</p>}
+      {affinity && <small>{affinity.field}：{affinity.value}（{affinity.min}~{affinity.max} · {affinity.path.join('.')}）</small>}
+      {life?.threads?.length ? <small>近期日常：{life.threads.join('；')}</small> : null}
       {p?.friend ? <>
         <input placeholder="备注名" value={remark} onChange={(e) => setRemark(e.target.value)}/>
         <input placeholder="分组，用顿号分隔" value={tags} onChange={(e) => setTags(e.target.value)}/>

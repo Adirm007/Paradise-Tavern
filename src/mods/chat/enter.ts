@@ -1,7 +1,9 @@
 /** Makes rows of what an agent has written down: finds out who and which group is meant, holds everybody to what they may do, and sets the pace at which it comes out. */
 import type { Gift } from '../../core/exchange';
 import type { At } from '../../core/mods';
+import type { AffinityRequest } from './affinity';
 import { clockText, readHour } from './clock';
+import { LifeLedger } from './life';
 import type { Draft, Written } from './lines';
 import { wallets } from './wallet';
 import { Log } from './log';
@@ -11,7 +13,7 @@ import { canSee, gist, inRoom, isGroup, ME, nameOf, pairOf, readPart, scopeText,
 export type By = 'writer' | 'aide';
 /** `told`: part of a scene, all there at once. `talk`: people answering. `while`: what went on in the meantime, seen as it comes in. `past`: what has been there all along. */
 export type Pace = 'told' | 'talk' | 'while' | 'past';
-export interface Entered { rows: Entry[]; /** Lines for the story's memory. */ notes: string[]; /** Why something was left out, for whoever wrote it. */ refused: string[] }
+export interface Entered { rows: Entry[]; /** Lines for the story's memory. */ notes: string[]; /** Affinity pulses or milestones to settle after the log transaction. */ affinities: AffinityRequest[]; /** Why something was left out, for whoever wrote it. */ refused: string[] }
 
 /** What goes on in the meantime has come in after this many milliseconds, however much it is. */
 const MEANWHILE = 240_000;
@@ -31,8 +33,9 @@ export function enter(at: At, { drafts, unread }: Written, how: { by: By; pace: 
   const { by, pace, born, files = [], now = Date.now() } = how;
   const { story, cast } = at;
   const log = new Log(story, born);
+  const life = new LifeLedger(story, born);
   const phone: Phone = log.whole();
-  const out: Entered = { rows: [], notes: [], refused: unread.map((line) => `没看懂：${line}`) };
+  const out: Entered = { rows: [], notes: [], affinities: [], refused: unread.map((line) => `没看懂：${line}`) };
   const waits = pace === 'talk' || pace === 'while' ? drafts.map((draft, index) => effort(draft, pace, index > 0 && placeOf(drafts[index - 1]!) !== placeOf(draft))) : [];
   const haste = pace === 'while' ? Math.min(1, MEANWHILE / Math.max(1, waits.reduce((sum, item) => sum + item, 0))) : 1;
   const base = pace === 'past' ? { minute: null } : log.hour(now);
@@ -166,7 +169,33 @@ export function enter(at: At, { drafts, unread }: Written, how: { by: By; pace: 
       if ((comment ?? target).likes.includes(from) !== Boolean(body.on)) put('like', from, { on: Boolean(body.on) }, { ref: comment?.id ?? target.id });
     },
     remove: ({ ref }, from) => { const target = phone.posts.get(ref) ?? phone.comments.get(ref)?.comment; if (!target) return `没有 #${ref}`; if (from && target.who !== from) return `#${ref} 不是${from}发的`; if (target.who === ME && by === 'aide') return `不替${cast.user}做事`; put('remove', target.who, {}, { ref }); },
-    profile: ({ body }, from) => { if (from) put('profile', from, body as Bodies['profile']); },
+    profile: ({ body }, from) => {
+      if (!from) return;
+      const patch = body as Bodies['profile'];
+      const cur = phone.people.get(from);
+      const changed = !cur || Object.entries(patch).some(([k, v]) => (cur as unknown as Record<string, unknown>)[k] !== v);
+      if (changed) put('profile', from, patch);
+    },
+    life: ({ body }, from) => {
+      if (!from || from === ME) return '近况那一行写角色的名字';
+      const atTime = Math.round(due);
+      if (typeof body.doing === 'string' && body.doing) life.add({ who: from, kind: 'doing', text: body.doing, clock, at: atTime, born });
+      if (typeof body.mood === 'string' && body.mood) life.add({ who: from, kind: 'mood', text: body.mood, clock, at: atTime, born });
+      for (const item of Array.isArray(body.threads) ? body.threads : []) if (typeof item === 'string' && item) life.add({ who: from, kind: 'thread', text: item, clock, at: atTime, born });
+      for (const item of Array.isArray(body.cooldowns) ? body.cooldowns : []) if (typeof item === 'string' && item) life.add({ who: from, kind: 'cooldown', text: item, clock, at: atTime, born });
+    },
+    affinity: ({ body }, from) => {
+      if (!from || from === ME) return '心意那一行写角色的名字';
+      const units = Number(body.units ?? 0);
+      if (!Number.isFinite(units) || units === 0) return;
+      out.affinities.push({
+        who: from,
+        kind: body.mode === 'milestone' ? 'milestone' : 'pulse',
+        units: Math.round(units),
+        reason: String(body.reason ?? ''),
+        clock,
+      });
+    },
     vote: ({ ref, body }, from) => { const part = phone.lines.get(ref)?.line.part; if (part?.t !== 'poll') return `#${ref} 不是投票`; const picks = (body.choices as string[]).map((choice) => part.options.findIndex((option) => same(option, choice))).filter((index) => index >= 0); if (!picks.length) return `投票里没有「${(body.choices as string[]).join('、')}」`; put('vote', from, { picks }, { ref }); },
     take: ({ ref, body }, from) => { const found = ref ? phone.lines.get(ref) : [...phone.lines.values()].filter(({ line, room }) => line.part?.t === 'money' && line.who !== from && inRoom(room, from) && !line.taken.length).at(-1); if (found?.line.part?.t !== 'money') return '没有可领的'; if (!inRoom(found.room, from) || from === ME || from === found.line.who) return '领取人不对'; if (!found.line.taken.length) put('take', from, body.back ? { back: true } : {}, { ref: found.line.id }); },
   };

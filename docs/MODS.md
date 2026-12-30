@@ -45,6 +45,12 @@
 
 通讯的 `open` 返回可见快照，`lines` 按会话、检索词和游标读取历史，`send` 写入消息，`queue` 写入音频分享。连发合并通知通讯后台。朋友圈的可见范围、评论和点赞在服务端筛选。原卡兼容模式按卡号和版本保存，`omitPanels` 只影响原卡页本次挂载。导入可传 `{ records, fields: { sender, peer, text, clock } }`，无消息编号时按相同记录的出现次序区分连续气泡。
 
+## 活人通讯、独立生活线与通用好感对接
+
+- **常驻活人准则与设定自动注入**：私聊与公共世界分别附带 `doc:mod:chat:guide:*` 常驻准则（`settings.rules` 优先覆盖）。私聊自动按当前角色视角从卡包 Lore 提取最多 3 条设定并剔除 `src='chat'` 自产回声记忆及与该角色无关的他人事件；公共世界可见已有好友、已有群、公开群聊与公开朋友圈及「近期刚私聊过」名单（绝不泄露 1v1 私聊正文）。
+- **独立生活线（`chat_life`）**：支持 `近况 姓名｜在做 …｜小事 …｜心情 …｜避重复 …` 写入随分支回滚的个人生活切片与话题冷却词，不污染主剧情记忆。
+- **跨卡通用智能好感对接（`chat_affinity` + `affinity.ts`）**：开启 `state` 且 `affinity !== 'off'` 时自动扫描真源好感字段（兼容角色字典、角色数组、扁平映射和单角色顶层字段，自动避开 `$vars` 与卡包 `derive` 派生汇总表），读取卡包上下限并通过 `engine.patchHeld` 的 `commit` 阶段结算。日常闲聊走平滑边际递减蓄力池，线上告白/灵魂深谈等重大转折走节点直通结算；支持 `smart` / `open` / `gentle` / `off` 四档、`affinityCap` 自定义上限、`affinityPath` 字段覆盖以及 `worldModel` 私聊与公共世界分模型配置。
+
 ## 一起听
 
 - `cloud` 只经通讯面板调用。Windows 桥接程序读取网易云音乐的媒体会话，支持 `current`、`launch`、`play`、`pause`、`toggle`、`previous` 和 `next`。返回 `installed`、`running`、`session`、`title`、`artist`、`album`、`state` 和 `controls`。可用按钮由 `controls` 决定。未连接或读不到标题时不发消息。

@@ -1,7 +1,7 @@
 {
   "name": "paradise-tavern",
   "displayName": "乐园书库",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "角色扮演与互动叙事。把酒馆角色卡编译成 Agent 原生卡包，原卡界面照常可玩；剧情、状态与记忆按时间线落盘；角色能真的看图、查证、画画、递文件。",
   "repository": "https://github.com/Adirm007/Paradise-Tavern",
   "logo": "assets/logo.svg",

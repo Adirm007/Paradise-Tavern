@@ -56,6 +56,14 @@ test('加好友、群、动态、评论、赞、帖子各有各的写法', () =>
   assert.deepEqual(short('帖子 本地生活 ｜ 匿名 小满 ｜ 标题 求推荐修表的 ｜ 老人的表停了\n回帖 海盐 ｜ 北门有一家\n回帖 匿名 ｜ 同求'), ['thread 小满 @本地生活 {"title":"求推荐修表的","text":"老人的表停了","parts":[],"alias":"匿名"}', 'comment 海盐 {"text":"北门有一家"}', 'comment  {"text":"同求","alias":"匿名"}']);
   assert.deepEqual(short('资料 阿棠 ｜ 网名 海盐 ｜ 签名 慢慢来 ｜ 状态 忙\n推送 滨城晚报 ｜ 码头明起封闭 ｜ 工期三个月'), ['profile 阿棠 {"nick":"海盐","sign":"慢慢来","status":"忙"}', 'say 滨城晚报 {"t":"article","text":"码头明起封闭","body":"工期三个月"}']);
   assert.deepEqual(short('已读 阿棠\n稍后 阿棠 ｜ 在开会\n撤回 阿棠 #12\n撤下 #30\n拍一拍 阿棠 → 林越 @ 公寓群'), ['read 阿棠', 'later 阿棠 {"why":"在开会"}', 'recall 阿棠 #12', 'withdraw  #30', 'pat 阿棠 @公寓群 {"to":"林越"}']);
+  assert.deepEqual(short('近况 阿棠 ｜ 在做 整理书架 ｜ 小事 惦记巷口限量布丁 ｜ 心情 有点困 ｜ 避重复 带伞、诗集'), ['life 阿棠 {"doing":"整理书架","mood":"有点困","threads":["惦记巷口限量布丁"],"cooldowns":["带伞","诗集"]}']);
+  assert.deepEqual(short('心意 阿棠 ｜ 微暖 ｜ 顺嘴接住吐槽\n心意 阿棠 ｜ 动容 +3 ｜ 深夜坦诚聊开\n心意 阿棠 ｜ 心动 +5 ｜ 线上告白成功\n心意 阿棠 ｜ 裂痕 -4 ｜ 踩碎底线\n心意 阿棠 ｜ 无变化'), [
+    'affinity 阿棠 {"mode":"pulse","units":1,"reason":"顺嘴接住吐槽"}',
+    'affinity 阿棠 {"mode":"milestone","units":3,"reason":"深夜坦诚聊开"}',
+    'affinity 阿棠 {"mode":"milestone","units":5,"reason":"线上告白成功"}',
+    'affinity 阿棠 {"mode":"milestone","units":-4,"reason":"踩碎底线"}',
+    'affinity 阿棠 {"mode":"pulse","units":0,"reason":""}',
+  ]);
   assert.deepEqual(short('记 事件（知情 阿棠、林越）：两人约好周六去旧码头'), ['note  {"text":"事件（知情 阿棠、林越）：两人约好周六去旧码头"}']);
 });
 

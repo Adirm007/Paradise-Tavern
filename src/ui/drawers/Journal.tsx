@@ -115,6 +115,20 @@ function Discovery({ story }: { story: StoryView }) {
 const beliefs = { fact: '事实', hearsay: '见闻', inference: '推断', false_belief: '误信' };
 function World({ story }: { story: StoryView }) {
   const { migration, schedules, beliefs: learned } = story;
+  const [retrying, setRetrying] = useState(false);
+  const hasPageConflict = Boolean(migration?.conflicts.some(issue => issue.where?.startsWith('page/')));
+  const retryIgnorePage = async () => {
+    if (!migration) return;
+    setRetrying(true);
+    const result = await desk.run(() => desk.call('story.rebind', {
+      story: story.id, packId: migration.to.id, version: migration.to.version, discardPageConflicts: true,
+    }));
+    setRetrying(false);
+    if (!result) return;
+    const issues = result.migration?.conflicts ?? [];
+    if (!issues.length && !result.migration?.resume) desk.toast('good', '已忽略过时页面暂存并完成换版');
+    if (result.backup?.file) desk.saved(result.backup.file);
+  };
   return <>
     {migration && <section className="pt-board pt-observe" data-migration={migration.to.version}>
       <h4>版本衔接<small>{migration.conflicts.length ? '有冲突' : migration.resume ? '留有接续点' : '迁移记录'}</small></h4>
@@ -122,6 +136,7 @@ function World({ story }: { story: StoryView }) {
         ['起点', migration.baseTurn], ['后继幕', migration.successorTurn], ['沿用修订', migration.retained?.join('、')],
         ['应用修订', migration.applied?.join('、')], ['接续点', resumeLabel(migration.resume)]]} />
       <Issues issues={migration.conflicts} />
+      {hasPageConflict && <div className="pt-row"><Button small disabled={retrying} onClick={() => void retryIgnorePage()}>{retrying ? '正在重试…' : '忽略过时页面暂存并重试升级'}</Button></div>}
     </section>}
     {(schedules || learned) && <section className="pt-board pt-observe" data-world="">
       <h4>本分支的世界记录</h4>

@@ -200,7 +200,7 @@ export interface BaseAppApi {
   /** Plays on as one of the saved people; `null` unties the story from whoever it was tied to. */
   'story.wear': { in: { story: string; id: string | null }; out: null };
   'story.delete': { in: { id: string }; out: null };
-  'story.rebind': { in: { story: string; packId: string; version?: string }; out: { added: number; migration?: PackMigration; backup?: BackupView } };
+  'story.rebind': { in: { story: string; packId: string; version?: string; discardPageConflicts?: boolean }; out: { added: number; migration?: PackMigration; backup?: BackupView } };
   'story.opening': { in: { story: string; openingId: string }; out: { turn: number } };
   'story.import': { in: { packId: string; version?: string; title?: string; who?: string; upload?: string; path?: string }; out: { id: string; report: ImportReport } };
   'story.export': { in: { story: string; format: 'markdown' | 'jsonl' }; out: { file: string; bytes: number } };

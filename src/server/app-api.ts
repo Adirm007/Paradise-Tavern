@@ -75,7 +75,7 @@ const INPUT = {
   sync: z.object({ story: id.optional(), storyStamp: z.string().optional(), libraryStamp: z.string().optional(), turns: num.positive().optional() }),
   part: z.object({ id, index: num }), upload: z.object({ id, index: num, total: num, data: z.string(), name: z.string().optional() }), turns: z.object({ ...story, before: num, limit: num.optional() }), turn: z.object({ ...story, id: num }), tree: z.object(story),
   'story.create': z.object({ packId: id, version: id.optional(), openingId: id.optional(), title: z.string().optional(), who: id.optional(), user: z.string().optional(), persona: z.string().optional() }), 'story.open': z.object({ id: id.nullable() }), 'story.rename': z.object({ id, title: z.string() }), 'story.cast': z.object({ ...story, user: z.string().optional(), persona: z.string().optional() }), 'story.delete': z.object({ id }),
-  'story.rebind': z.object({ ...story, packId: id, version: id.optional() }), 'story.opening': z.object({ ...story, openingId: id }), 'story.wear': z.object({ ...story, id: id.nullable() }), 'story.import': z.object({ packId: id, version: id.optional(), title: z.string().optional(), who: id.optional(), upload: id.optional(), path: z.string().optional() }), 'story.export': z.object({ ...story, format: z.enum(['markdown', 'jsonl']) }),
+  'story.rebind': z.object({ ...story, packId: id, version: id.optional(), discardPageConflicts: z.boolean().optional() }), 'story.opening': z.object({ ...story, openingId: id }), 'story.wear': z.object({ ...story, id: id.nullable() }), 'story.import': z.object({ packId: id, version: id.optional(), title: z.string().optional(), who: id.optional(), upload: id.optional(), path: z.string().optional() }), 'story.export': z.object({ ...story, format: z.enum(['markdown', 'jsonl']) }),
   'story.backup': z.object(story), 'story.restore': z.object({ file: id, title: z.string().optional() }),
   'task.list': z.object(story), 'task.cancel': z.object({ ...story, id: num }), 'task.resume': z.object({ ...story, id: num }),
   'memory.providers': z.object({}), 'memory.configure': z.object({ config }), 'memory.test': z.object({ kind: z.enum(['embedding','rerank']), config: config.optional() }),
@@ -190,7 +190,7 @@ export class AppDesk {
       'story.wear': (input) => { engine.wear(at(input.story), input.id); return null; },
       'story.cast': (input) => { const open = at(input.story); engine.setCast(open, input); if (input.user && !open.db.meta().cfg.who) engine.library.setPref('player.name', input.user); return null; },
       'story.delete': (input) => { engine.deleteStory(input.id); return null; },
-      'story.rebind': (input) => engine.rebind(at(input.story), input.packId, input.version),
+      'story.rebind': (input) => engine.rebind(at(input.story), input.packId, input.version, { discardPageConflicts: input.discardPageConflicts }),
       'story.opening': async (input) => ({ turn: await engine.chooseOpening(at(input.story), input.openingId) }),
       'story.import': (input) => {
         let source: string;

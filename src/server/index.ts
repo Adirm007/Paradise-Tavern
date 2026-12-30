@@ -160,6 +160,39 @@ server.registerTool('rp_new_story', { title: '开新故事', description: '玩�
   return `故事 ${made.id} 已开局。${made.panel ? '这张卡用开局面板起步，请玩家在面板里完成开局。' : '请玩家在面板里写下行动，或直接在对话里说。'}\n${JSON.stringify(made)}`;
 }));
 
+server.registerTool('rp_rebind', {
+  title: '故事换版',
+  description: '将故事安全切换到指定卡包或新版卡包（默认当前故事与书架推荐版）。换版前自动生成 .ptbackup 完整备份，保留原分支与历史记录。仅当换版因过时页面暂存冲突（page/*）受阻且玩家同意放弃这些页面缓存时，传 discard_page_conflicts: true 重试。',
+  inputSchema: {
+    story: z.string().optional().describe('故事编号，省略时使用当前打开的故事'),
+    pack_id: z.string().optional().describe('目标卡包编号，省略时沿用当前故事的卡包'),
+    version: z.string().min(1).optional().describe('目标版本号，省略时自动选择书架推荐增强版或最新可用版'),
+    discard_page_conflicts: z.boolean().optional().describe('是否忽略旧分支遗留的页面缓存冲突（page/*）'),
+  },
+}, guard('rp_rebind', async (input: { story?: string; pack_id?: string; version?: string; discard_page_conflicts?: boolean }) => {
+  const open = input.story ? engine.story(input.story) : engine.current();
+  const current = open.binding();
+  const packId = input.pack_id ?? current.id;
+  if (!packId) throw new Refusal('故事还没有绑定卡包，请传入 pack_id');
+  const result = await engine.rebind(open, packId, input.version, { discardPageConflicts: input.discard_page_conflicts });
+  const bound = open.binding();
+  const conflicts = result.migration?.conflicts ?? [];
+  const lines = conflicts.length
+    ? [
+        `故事 ${open.id} 未能完成换版，共 ${conflicts.length} 处冲突（原分支已完整保留）：`,
+        ...conflicts.map((item) => `- ${item.where ?? 'migration'}：${item.message}`),
+        ...(result.backup?.file ? [`换版前备份：${result.backup.file}`] : []),
+        ...(conflicts.every((item) => item.where?.startsWith('page/')) && !input.discard_page_conflicts
+          ? ['以上均为过时页面暂存冲突；向玩家确认后可传 discard_page_conflicts: true 忽略页面暂存并完成升级。']
+          : []),
+      ]
+    : [
+        `故事 ${open.id} 已切换至 ${bound.id} @ ${bound.version}${result.added ? `（补齐 ${result.added} 项新版默认字段）` : ''}。`,
+        ...(result.backup?.file ? [`换版前备份：${result.backup.file}`] : []),
+      ];
+  return `${lines.join('\n')}\n${JSON.stringify({ story: open.id, packId: bound.id, version: bound.version, reviewVersion: bound.reviewVersion, added: result.added, backup: result.backup, migration: result.migration })}`;
+}));
+
 const handed = z.array(z.object({ path: z.string().optional().describe('文件的绝对路径'), url: z.string().optional().describe('没有文件、只给链接时'), name: z.string().optional().describe('显示的名字'), from: z.string().optional().describe('谁给的'), note: z.string().optional() }));
 const director = z.object({ pace: z.string(), pov: z.string(), length: z.string(), tone: z.string(), instruction: z.string() }).partial();
 

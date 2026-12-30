@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import type { At } from '../../core/mods';
 import { adaptation, changeMode, importHistory } from './adapt';
+import { listAffinities } from './affinity';
 import { cloud } from './cloud';
+import { LifeLedger } from './life';
 import { wallets, transfer } from './wallet';
 import { Log } from './log';
 import { ME, nameOf, type Bodies, type Kind, type Room } from './world';
@@ -48,8 +50,11 @@ function snapshot(at: At) {
   });
   const shown = new Set([ME, ...rooms.flatMap((r) => r.members), ...asks.flatMap((a) => [a.who, a.to]), ...news.people]);
   const people = [...phone.people.values()].filter((a) => a.friend || a.blocked || shown.has(a.name));
+  const contactNames = [...new Set([...people.map((a) => a.name), ...names])];
+  const affinities = listAffinities(at, contactNames);
+  const life = new LifeLedger(at.story, at.head).overview(people.map((a) => a.name));
   return {
-    wallets: wallets(at), domains: at.engine.origins(at.pack.manifest.id).resourceDomains,
+    wallets: wallets(at), affinities, life, domains: at.engine.origins(at.pack.manifest.id).resourceDomains,
     people, asks, names, rooms, fav, card: adaptation(at), clock: log.clock(), posts: news.posts, updates: news.count,
     stickers: art.filter((a) => a.use === 'sticker').map(({ src, name, who }) => ({ src, name, who })),
     sounds: art.filter((a) => a.use === 'sound').map(({ src, name }) => ({ src, name })),

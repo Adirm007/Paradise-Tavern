@@ -208,6 +208,45 @@ const compareVersions = (a: string, b: string) => {
   return 0;
 };
 
+/** Loads an already-compiled pack directory directly (shared by PackStore and CLI audit). */
+export function loadPackDir(dir: string, options: { reviewVersion?: string } = {}): LoadedPack {
+  const json = <T,>(name: string): T => { try { return JSON.parse(read(dir, name)) as T; } catch (error) { throw new Error(`卡包文件 ${name} 读不出来：${(error as Error).message}`); } };
+  const manifest = json<PackManifest>(PACK_FILES.manifest);
+  if (manifest.spec !== PACK_SPEC) throw new Error(`「${manifest.title ?? path.basename(dir)}」由旧版编译器生成，请用原卡重新编译`);
+  if (options.reviewVersion && manifest.reviewVersion !== options.reviewVersion) throw new Error('审读版本不符 ' + options.reviewVersion);
+  const lore = [...readJsonLines<LoreRecord>(path.join(dir, PACK_FILES.lore))];
+  const regexes = json<RegexRecord[]>(PACK_FILES.regexes).map((item) => (item.file ? { ...item, replace: read(dir, item.file) } : item));
+  const functionsDir = path.join(dir, 'rules/functions');
+  const optional = <T,>(name: string, fallback: T) => existsSync(path.join(dir, name)) ? json<T>(name) : fallback;
+  const functionManifest = optional<FunctionManifest[] | undefined>(PACK_FILES.functions, manifest.capabilityIndex?.functions);
+  const functions = functionManifest ? Object.fromEntries(functionManifest.map(({ name, file, sha }) => {
+    const local = insidePack(dir, file);
+    if (!local) throw new Error(`函数「${name}」文件不在卡包内：${file}`);
+    const code = readFileSync(local, 'utf8');
+    if (sha && createHash('sha256').update(code).digest('hex') !== sha) throw new Error(`函数「${name}」校验失败：${file}`);
+    return [name, code];
+  })) : existsSync(functionsDir) ? Object.fromEntries(readdirSync(functionsDir).filter((name) => name.endsWith('.js')).map((name) => [name.replace(/\.js$/, ''), read(functionsDir, name)])) : {};
+  if (functionManifest && Object.keys(functions).length !== functionManifest.length) throw new Error('卡包函数清单中存在重复原名');
+  let index: TextIndex | null = null;
+  let book: Json[] | null = null;
+  const programs = json<ProgramRecord[]>(PACK_FILES.programs).map((item) => ({ ...item, code: read(dir, item.file) }));
+  const [sections, openings] = [json<SectionRecord[]>(PACK_FILES.sections), json<OpeningRecord[]>(PACK_FILES.openings)];
+  // Cards bound before the layout was worked out at compile time get it here, so nobody has to bind them again.
+  const layout = existsSync(path.join(dir, PACK_FILES.layout)) ? json<LayoutRecord>(PACK_FILES.layout) : layoutOf({ sections, lore, openings, regexes, programs: programs.map((item) => item.code), blocks: manifest.state.blocks });
+  const pack: LoadedPack = {
+    dir, manifest, lore, regexes, sections, openings, programs, layout, traits: { ...manifest.state, layout }, state: json(PACK_FILES.state), schema: json(PACK_FILES.schema), rules: json(PACK_FILES.rules), actions: json(PACK_FILES.actions), tasks: json(PACK_FILES.tasks), ui: json(PACK_FILES.ui), card: json(PACK_FILES.card),
+    affordances: existsSync(path.join(dir, PACK_FILES.agent)) ? json<AffordanceRecord[]>(PACK_FILES.agent) : [],
+    look: existsSync(path.join(dir, PACK_FILES.look)) ? json<CardLook>(PACK_FILES.look) : null,
+    functions, functionManifest, mechanisms: optional(PACK_FILES.mechanisms, []), views: optional(PACK_FILES.views, []),
+    byId: new Map(lore.map((item) => [item.id, item])), byUid: new Map(lore.map((item) => [item.uid, item])),
+    index: () => { if (!index) { index = new TextIndex(); for (const item of lore) index.add(item.id, [{ text: item.title, weight: 3 }, { text: item.keys.join(' '), weight: 2.4 }, { text: item.text, weight: 1 }]); immutable(index); } return index; },
+    worldbook: () => (book ??= immutable(JSON.parse(gunzipSync(readFileSync(path.join(dir, PACK_FILES.worldbook))).toString('utf8')) as Json[])),
+  };
+  pack.traits.templateContext = optional('rules/template-context.json', undefined);
+  attachAudit(pack);
+  return immutable(layerPack(immutable(pack), []));
+}
+
 export class PackStore {
   private readonly cache = new Map<string, LoadedPack>();
   constructor(readonly root: string) { mkdirSync(root, { recursive: true }); }
@@ -272,42 +311,8 @@ export class PackStore {
     const cached = this.cache.get(key);
     if (cached) return cached;
     if (!dir) throw new Error(`书库里没有「${id}」的 ${version} 版。可以在面板里重新装订原卡，或把这段故事换到书架上现有的版本`);
-    const json = <T,>(name: string): T => { try { return JSON.parse(read(dir, name)) as T; } catch (error) { throw new Error(`卡包文件 ${name} 读不出来：${(error as Error).message}`); } };
-    const manifest = json<PackManifest>(PACK_FILES.manifest);
-    if (manifest.spec !== PACK_SPEC) throw new Error(`「${manifest.title ?? id}」由旧版编译器生成，请用原卡重新编译`);
-    if (reviewVersion && manifest.reviewVersion !== reviewVersion) throw new Error('审读版本不符 ' + reviewVersion);
-    const lore = [...readJsonLines<LoreRecord>(path.join(dir, PACK_FILES.lore))];
-    const regexes = json<RegexRecord[]>(PACK_FILES.regexes).map((item) => (item.file ? { ...item, replace: read(dir, item.file) } : item));
-    const functionsDir = path.join(dir, 'rules/functions');
-    const optional = <T,>(name: string, fallback: T) => existsSync(path.join(dir, name)) ? json<T>(name) : fallback;
-    const functionManifest = optional<FunctionManifest[] | undefined>(PACK_FILES.functions, manifest.capabilityIndex?.functions);
-    const functions = functionManifest ? Object.fromEntries(functionManifest.map(({ name, file, sha }) => {
-      const local = insidePack(dir, file);
-      if (!local) throw new Error(`函数「${name}」文件不在卡包内：${file}`);
-      const code = readFileSync(local, 'utf8');
-      if (sha && createHash('sha256').update(code).digest('hex') !== sha) throw new Error(`函数「${name}」校验失败：${file}`);
-      return [name, code];
-    })) : existsSync(functionsDir) ? Object.fromEntries(readdirSync(functionsDir).filter((name) => name.endsWith('.js')).map((name) => [name.replace(/\.js$/, ''), read(functionsDir, name)])) : {};
-    if (functionManifest && Object.keys(functions).length !== functionManifest.length) throw new Error('卡包函数清单中存在重复原名');
-    let index: TextIndex | null = null;
-    let book: Json[] | null = null;
-    const programs = json<ProgramRecord[]>(PACK_FILES.programs).map((item) => ({ ...item, code: read(dir, item.file) }));
-    const [sections, openings] = [json<SectionRecord[]>(PACK_FILES.sections), json<OpeningRecord[]>(PACK_FILES.openings)];
-    // Cards bound before the layout was worked out at compile time get it here, so nobody has to bind them again.
-    const layout = existsSync(path.join(dir, PACK_FILES.layout)) ? json<LayoutRecord>(PACK_FILES.layout) : layoutOf({ sections, lore, openings, regexes, programs: programs.map((item) => item.code), blocks: manifest.state.blocks });
-    const pack: LoadedPack = {
-      dir, manifest, lore, regexes, sections, openings, programs, layout, traits: { ...manifest.state, layout }, state: json(PACK_FILES.state), schema: json(PACK_FILES.schema), rules: json(PACK_FILES.rules), actions: json(PACK_FILES.actions), tasks: json(PACK_FILES.tasks), ui: json(PACK_FILES.ui), card: json(PACK_FILES.card),
-      affordances: existsSync(path.join(dir, PACK_FILES.agent)) ? json<AffordanceRecord[]>(PACK_FILES.agent) : [],
-      look: existsSync(path.join(dir, PACK_FILES.look)) ? json<CardLook>(PACK_FILES.look) : null,
-      functions, functionManifest, mechanisms: optional(PACK_FILES.mechanisms, []), views: optional(PACK_FILES.views, []),
-      byId: new Map(lore.map((item) => [item.id, item])), byUid: new Map(lore.map((item) => [item.uid, item])),
-      index: () => { if (!index) { index = new TextIndex(); for (const item of lore) index.add(item.id, [{ text: item.title, weight: 3 }, { text: item.keys.join(' '), weight: 2.4 }, { text: item.text, weight: 1 }]); immutable(index); } return index; },
-      worldbook: () => (book ??= immutable(JSON.parse(gunzipSync(readFileSync(path.join(dir, PACK_FILES.worldbook))).toString('utf8')) as Json[])),
-    };
+    const shared = loadPackDir(dir, { reviewVersion });
     if (this.cache.size > 4) this.cache.delete(this.cache.keys().next().value!);
-    pack.traits.templateContext = optional('rules/template-context.json', undefined);
-    attachAudit(pack);
-    const shared = immutable(layerPack(immutable(pack), []));
     this.cache.set(key, shared);
     return shared;
   }

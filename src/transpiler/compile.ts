@@ -29,6 +29,7 @@ import type { AffordanceRecord } from '../shared/abilities';
 import { DROP_REASONS, overlayDefinitions, type Overlay } from './overlay';
 import { adaptSource, blocksReadBy, classifyLore, createRewriter, harvestGuide, stripHostConfig, isStateDump, mapLiteralText, relaysIn, RESIDUE } from './protocol';
 import { buildReferenceScenarios, compareWithReference, type ReferenceReport } from './reference';
+import { scanPackShells, type ShellFinding } from './audit';
 import { findAffordances, findEvidence, mergeAffordances } from './harness';
 import { buildSourceIndex, writeSourceIndex } from './source-index';
 import { buildDependencyGraph, writeDependencyGraph } from './dependency';
@@ -417,7 +418,7 @@ async function compileInto(card: SourceCard, options: CompileOptions, files: Pac
 
   const loreSwitches = scripts.scripts.some((item) => item.program?.uses.some((name) => /worldbook|lorebook/i.test(name))) || /(?:update|replace)Worldbook|setLorebookEntries/.test(frontText);
   const lore: LoreRecord[] = [];
-  const cases = new Map<string, { record: LoreRecord; source: string; includes: string[] }>();
+  const cases = new Map<string, { record: LoreRecord; source: string; includes: string[]; nativeRewrite?: boolean }>();
   for (const [index, entry] of entries.entries()) {
     const source = { kind: 'lore' as const, id: entry.id, title: entry.title };
     const original = originals.get(entry.id)!;
@@ -442,14 +443,16 @@ async function compileInto(card: SourceCard, options: CompileOptions, files: Pac
     if (problems.length && reachable) report(problems, source, `entries.${entry.id}.text`);
     const item = loreRecord(entry, kind, compiled, text, compiled.derived, locked);
     lore.push(item);
-    if (!compiled.issues.length && (compiled.hasScript || (patch?.text !== undefined && /<%/.test(original)))) {
+    const nativeRewrite = patch?.mode === 'native-rewrite';
+    if (!compiled.issues.length && (compiled.hasScript || (!nativeRewrite && patch?.text !== undefined && /<%/.test(original)))) {
       const includes = new Set(compiled.includes);
-      if (original !== body) for (const target of compileText(original, { variables: plan.mapping, resolveEntry }).includes) includes.add(target);
-      cases.set(entry.id, { record: item, source: body, includes: [...includes] });
+      if (!nativeRewrite && original !== body) for (const target of compileText(original, { variables: plan.mapping, resolveEntry }).includes) includes.add(target);
+      cases.set(entry.id, { record: item, source: body, includes: [...includes], ...(nativeRewrite ? { nativeRewrite: true } : {}) });
     }
     if (!entry.content.trim() && entry.enabled) continue;
     const logic = compiled.kind === 'template' || compiled.decorators.when.length > 0;
-    settle(problems.length ? (locked ? 'kept-disabled' : 'pending') : !entry.enabled ? 'kept-disabled' : logic ? 'compiled' : 'reused', problems.length ? clip(problems[0]!.message) : !entry.enabled ? '原卡里就是关闭的，开关可用' : logic ? '条件与模板已编译为引擎规则' : '原文收录', PACK_FILES.lore, text.length);
+    const rewriteNote = nativeRewrite ? `原生改写${logic ? '并编译为引擎规则' : ''}（${patch!.note}）` : '';
+    settle(problems.length ? (locked ? 'kept-disabled' : 'pending') : !entry.enabled ? 'kept-disabled' : logic || nativeRewrite ? 'compiled' : 'reused', problems.length ? clip(problems[0]!.message) : !entry.enabled ? '原卡里就是关闭的，开关可用' : rewriteNote || (logic ? '条件与模板已编译为引擎规则' : '原文收录'), PACK_FILES.lore, text.length);
   }
 
   const sections: SectionRecord[] = [];
@@ -802,6 +805,11 @@ async function compileInto(card: SourceCard, options: CompileOptions, files: Pac
     get traces() { return [...traceCases(readTraces(this.tracePath!))] as ScriptPlan['traces']; },
     dispose: () => release(files.scratch),
   };
+  const shellFindings = scanPackShells([
+    ...regexes.filter((item) => item.enabled).map((item) => ({ where: `regex:${item.id}`, title: item.title, code: item.body, framework: plan.framework })),
+    ...uiScripts.filter((item) => item.enabled).map((item) => ({ where: `script:${item.id}`, title: item.title, code: String(files.get(item.file) ?? ''), framework: plan.framework })),
+    ...dynamicViews.map((item) => ({ where: `view:${item.id}`, title: item.title, code: item.html ?? (item.file ? String(files.get(item.file) ?? '') : ''), framework: plan.framework })),
+  ]);
   function seal() {
     signal?.throwIfAborted();
     writeJsonFile(files.stage(PACK_FILES.review), pack.review);
@@ -810,7 +818,7 @@ async function compileInto(card: SourceCard, options: CompileOptions, files: Pac
     if (versions.version !== binding.version) throw new Error('试跑期间玩法版本发生变化');
     Object.assign(manifest, versions);
     files.set(PACK_FILES.manifest, json(manifest));
-    files.set(PACK_FILES.report, reportOf(manifest, ledger, pending, verify, front.notes, origins.dynamic, affordances, look, layout)
+    files.set(PACK_FILES.report, reportOf(manifest, ledger, pending, verify, front.notes, origins.dynamic, affordances, look, layout, shellFindings)
       + '\n## 理解与玩法增强\n\n' + pack.review.progress.phase + '，已读 ' + pack.review.progress.read + '/' + pack.review.progress.total + '。' + pack.review.progress.detail
       + '\n\n审读版本 ' + versions.reviewVersion + '。审读台账见 ' + PACK_FILES.review + '。原模板、脚本和结构线索分别见 review/reference.json、review/probes.json 和 review/evidence.json。\n');
     for (const name of [PACK_FILES.manifest, PACK_FILES.report]) digests[name] = files.digest(name);
@@ -978,7 +986,7 @@ function openingTitle(raw: string, prose: string, index: number, facts: { name: 
   return (stated ?? named ?? token ?? heading ?? (line ? (line.length > 22 ? `${line.slice(0, 22)}…` : line) : null) ?? `开场 ${index + 1}`).trim();
 }
 
-function reportOf(manifest: PackManifest, ledger: LedgerRecord[], pending: PendingItem[], verify: VerifyFile, notes: FrontNote[], dynamic: string[], affordances: AffordanceRecord[], look: CardLook, layout: LayoutRecord): string {
+function reportOf(manifest: PackManifest, ledger: LedgerRecord[], pending: PendingItem[], verify: VerifyFile, notes: FrontNote[], dynamic: string[], affordances: AffordanceRecord[], look: CardLook, layout: LayoutRecord, shellFindings: ShellFinding[] = []): string {
   const names: Record<LedgerRecord['status'], string> = { reused: '原样复用', compiled: '编译为规则', 'kept-disabled': '保留（原卡已关闭）', superseded: '由原生机制取代', merged: '并入状态', pending: '待编译' };
   const kinds: Record<LedgerRecord['kind'], string> = { lore: '世界书', regex: '正则', script: '脚本', opening: '开场', field: '角色字段', extension: '扩展数据', prompt: '预设', task: '任务', asset: '素材', fragment: '片段' };
   const cell = (kind: LedgerRecord['kind'], status: LedgerRecord['status']) => ledger.filter((item) => item.kind === kind && item.status === status).length || '';
@@ -999,6 +1007,13 @@ function reportOf(manifest: PackManifest, ledger: LedgerRecord[], pending: Pendi
     ...(layout.shells.length || layout.parts.length || layout.marks.length ? [] : ['- 本卡的回复只有正文。']), '',
     '## 专属装帧', '', `- ${LOOKS[look.base].name}：${LOOKS[look.base].line}。${look.why}。封印字「${look.emblem}」${look.tagline ? `，题词「${look.tagline}」` : ''}；配色取自封面，自带舞台与状态栏按它呈现。`, '',
     '## 待编译', '', ...(pending.length ? pending.map((item) => `- **${item.id}** ${kinds[item.source.kind]}「${item.source.title}」第 ${item.source.line} 行：${item.message}。补法：\`${item.resolve}\``) : ['- 无']), '',
+    '## 前端壳子与运行态体检', '',
+    ...(shellFindings.length
+      ? [
+          ...shellFindings.slice(0, 12).map((item) => `- [${item.severity}] \`${item.where}\`「${item.title}」：${item.message}`),
+          ...(shellFindings.length > 12 ? [`- 其余 ${shellFindings.length - 12} 条请运行 \`transpile audit <pack>\` 查看完整报告`] : []),
+        ]
+      : ['- 未检出不可运行的旧宿主私有接口、残留安装提示或超大未拆包载荷']), '',
     '## 外部域名', '', ...(['resourceDomains', 'connectDomains', 'frameDomains'] as const).map((key) => `- ${({ resourceDomains: '素材', connectDomains: '数据请求', frameDomains: '内嵌页面' })[key]}：${manifest.csp[key].join('、') || '无'}`), ...(dynamic.length ? [`- 运行时拼接的地址 ${dynamic.length} 处，若有素材载入失败，可在卡包设置里补充域名`] : []), '',
     ...(notes.some((item) => item.what === 'dynamic-code') ? ['> 界面脚本里有动态求值写法（`eval` / `new Function`），面板环境不提供；原脚本自带的替代路径会接手。', ''] : []),
   ].join('\n');

@@ -26,8 +26,8 @@ export interface Overlay {
   spec: 'paradise-overlay/v1';
   /** Names templates expect from outside: a JS expression (compiled like card code), a constant, or a logic node. */
   symbols?: Record<string, { js?: string; value?: Json; logic?: Json }>;
-  /** By entry id, uid or exact title. `text` is card-template source and goes through the same compiler. */
-  entries?: Record<string, { text?: string; kind?: LoreKind; drop?: DropReason; note?: string }>;
+  /** By entry id, uid or exact title. `text` is card-template source and goes through the same compiler. Set `mode: "native-rewrite"` with `note` when intentionally replacing a legacy host protocol entry with native rules. */
+  entries?: Record<string, { text?: string; kind?: LoreKind; drop?: DropReason; mode?: 'native-rewrite'; note?: string }>;
   sections?: Record<string, { text?: string; drop?: DropReason; note?: string }>;
   openings?: Record<string, { text?: string; title?: string; note?: string; stores?: StateStores; storeMode?: 'merge' | 'replace' }>;
   regexes?: Record<string, { find?: string; replace?: string; drop?: DropReason; note?: string }>;
@@ -116,6 +116,13 @@ export function readOverlay(file: string): Overlay {
         delete item.file;
       }
       if (key === 'openings') refs(item, ['stores']);
+    }
+  }
+  for (const [key, item] of Object.entries((value.entries ?? {}) as Record<string, { text?: string; mode?: string; note?: string }>)) {
+    if (item.mode !== undefined && item.mode !== 'native-rewrite') throw new Error(`overlay.entries["${key}"].mode 只能是 native-rewrite`);
+    if (item.mode === 'native-rewrite') {
+      if (item.text === undefined) throw new Error(`overlay.entries["${key}"] 使用 native-rewrite 时必须提供改写后的 text 或 file`);
+      if (!item.note?.trim()) throw new Error(`overlay.entries["${key}"] 使用 native-rewrite 时必须在 note 写明原生改写依据`);
     }
   }
   for (const [index, item] of ((value.agent ?? []) as unknown as AffordancePatch[]).entries()) {

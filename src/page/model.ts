@@ -7,7 +7,7 @@ import type { Tree } from '../core/state';
 import { readPath, isPlainObject, type Json } from '../shared/logic';
 import type { StateStores } from '../shared/pack';
 import { clone } from '../shared/host-kit';
-import type { PageBaseline, PageBoot, PageDelta, PageMessage, PagePending, PageRefresh, Gift } from '../shared/api';
+import type { PageBaseline, PageBoot, PageDelta, PageMessage, PagePending, PageRefresh, PageWriteResult, Gift } from '../shared/api';
 import { monogram } from '../shared/face';
 import { equalJson } from '../shared/values';
 import { writePage, type PageEdits, type PagePort } from './port';
@@ -55,14 +55,27 @@ function keepChanges(before: Tree, after: Tree) {
   return changes;
 }
 
-function localPath(kind: Lane, { path, system, scope }: PageDelta): string[] {
-  if (kind === 'page.state' || system === undefined || scope === undefined) return path;
+function stateChanges(before: Tree, after: Tree, framework: boolean): PageDelta[] {
+  if (!framework) return pageDeltas(before, after);
+  const { $vars: beforeVars, ...beforeState } = before;
+  const { $vars: afterVars, ...afterState } = after;
+  const changes = pageDeltas(beforeState, afterState);
+  const aVars = isPlainObject(beforeVars) ? beforeVars as Tree : {};
+  const bVars = isPlainObject(afterVars) ? afterVars as Tree : {};
+  for (const edit of pageDeltas(aVars, bVars, 'native', 'chat')) changes.push(edit);
+  return changes;
+}
+
+function localPath(kind: Lane, { path, system, scope }: PageDelta, framework = false): string[] {
+  if (kind === 'page.state') return framework && system === 'native' && scope === 'chat' ? ['$vars', ...path] : path;
+  if (system === undefined || scope === undefined) return path;
   if (system === 'native' && scope === 'global') return ['globals', ...path];
   if (system === 'helper' && scope === 'character') return ['character', ...path];
   if (system === 'helper' && scope.startsWith('script:')) return ['script', scope.slice(7), ...path];
   return ['stores', system, scope, ...path];
 }
-const compare = (kind: Lane, before: Tree, after: Tree) => kind === 'page.state' ? pageDeltas(before, after) : keepChanges(before, after);
+const compare = (kind: Lane, before: Tree, after: Tree, framework = false) =>
+  kind === 'page.state' ? stateChanges(before, after, framework) : keepChanges(before, after);
 const sameContext = (a: PageBaseline, b: PageBaseline) => a.story === b.story && a.head === b.head && a.turnToken === b.turnToken;
 const operation = (kind: Lane, baseline: PageBaseline, changes: PageDelta[]): PageEdits => ({ kind, baseline: { ...baseline }, changes, opId: crypto.randomUUID() });
 
@@ -99,6 +112,7 @@ export class PageModel {
   private own: { tree: Tree; next: Tree }[] = [];
   private stateTimer: ReturnType<typeof setTimeout> | undefined;
   private keepTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastErrorToast?: { text: string; at: number };
   /** Only an uninterrupted local write can identify its revision as an echo. */
   ownRev = -1;
   private work: Promise<unknown> = Promise.resolve();
@@ -230,7 +244,12 @@ export class PageModel {
     const run = this.work.then(() => this.write(kind)).finally(() => { this.queued[kind]--; });
     return this.work = run.catch(error => {
       this.fail(kind === 'page.state' ? '状态写回' : '变量保存', error);
-      this.port.toast('error', '已保留未写入的操作：' + (error as Error).message);
+      const text = '已保留未写入的操作：' + (error as Error).message;
+      const now = Date.now();
+      if (!this.lastErrorToast || this.lastErrorToast.text !== text || now - this.lastErrorToast.at > 2500) {
+        this.lastErrorToast = { text, at: now };
+        this.port.toast('error', text);
+      }
     });
   }
   private flushState() {
@@ -254,7 +273,7 @@ export class PageModel {
     const attempted = new Set<string>();
     for (;;) {
       const value = state ? clone(this.echoBase ?? this.tree()) : this.keepTree();
-      const changes = compare(kind, state ? this.truth : this.kept, value);
+      const changes = compare(kind, state ? this.truth : this.kept, value, this.framework);
       const retry = this.inFlight.get(kind);
       if (!changes.length && !retry) return;
       const sent = retry ?? { edit: operation(kind, this.baseline, changes), value, generation: this.generation, predicted: changes };
@@ -270,7 +289,14 @@ export class PageModel {
       }
       attempted.add(signature);
       this.inFlight.set(kind, sent);
-      const result = await writePage(this.port, sent.edit);
+      let result: PageWriteResult;
+      try {
+        result = await writePage(this.port, sent.edit);
+      } catch (error) {
+        this.inFlight.delete(kind);
+        this.dropPrediction(sent);
+        throw error;
+      }
       if (result.conflicts?.length || result.refresh) {
         const known = this.chat.flatMap(message => this.origin.get(message)?.stamp ?? []);
         const latest = await this.port.call('page.refresh', { known });
@@ -282,7 +308,7 @@ export class PageModel {
           // A racing refresh may already have shown a divergent value. Only the receipt
           // can distinguish a rejected edit from a successful edit superseded on the server.
           const rejected = result.conflicts?.filter(change => {
-            const path = localPath(kind, change);
+            const path = localPath(kind, change, this.framework);
             const now = readPath(state ? this.truth : this.kept, path);
             return !equalJson(now, change.before) && !equalJson(now, change.after);
           });
@@ -317,7 +343,7 @@ export class PageModel {
         // A receipt confirms paths, not the rest of the tree. Preserve any newer snapshot and
         // leave subsequent local edits relative to the values the server just acknowledged.
         const base = state ? this.truth : this.kept;
-        const confirmed = sent.edit.changes.filter(change => equalJson(readPath(base, localPath(kind, change)), change.before));
+        const confirmed = sent.edit.changes.filter(change => equalJson(readPath(base, localPath(kind, change, this.framework)), change.before));
         this.rebase({ ...sent.edit, changes: confirmed }, base);
       }
       this.story = { ...this.story, rev: result.rev };
@@ -337,7 +363,7 @@ export class PageModel {
     const local = state ? this.echoBase ?? this.tree() : this.keepTree();
     const changes: PageDelta[] = [];
     for (const change of predicted) {
-      const path = localPath(edit.kind, change);
+      const path = localPath(edit.kind, change, this.framework);
       if (equalJson(readPath(base, path), change.before) && equalJson(readPath(local, path), change.after)) {
         changes.push({ ...change, before: change.after, after: change.before });
       }
@@ -360,7 +386,7 @@ export class PageModel {
       return;
     }
     for (const change of edit.changes) {
-      const path = localPath(edit.kind, change);
+      const path = localPath(edit.kind, change, this.framework);
       const current = readPath(tree, path);
       if (equalJson(current, change.after)) continue;
       if (!equalJson(current, change.before)) { conflicts.push(change); continue; }
@@ -443,7 +469,7 @@ export class PageModel {
       const observed: PageDelta[] = [];
       // Once the server has moved a path, a later edit to the same value is a new action.
       sent.predicted = sent.predicted.filter(change => {
-        const path = localPath(kind, change);
+        const path = localPath(kind, change, this.framework);
         const now = readPath(latest, path);
         if (equalJson(now, change.before)) return true;
         if (equalJson(now, change.after) || equalJson(readPath(local, path), change.after)) observed.push(change);
@@ -454,7 +480,7 @@ export class PageModel {
         this.rebase({ ...sent.edit, changes: observed }, base);
       }
     }
-    return operation(kind, previous, compare(kind, base, local));
+    return operation(kind, previous, compare(kind, base, local, this.framework));
   }
 
   accept(next: PageRefresh, held: Held): boolean {

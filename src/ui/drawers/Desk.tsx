@@ -151,10 +151,13 @@ export function StoryDrawer() {
   const shelf = library.packs.find(item => item.id === story.card?.id);
   const target = shelf?.recommendedPack?.version ?? story.card?.latest;
   const [upgrading, setUpgrading] = useState(false);
-  const upgrade = async () => {
+  const pageConflict = (story.migration?.conflicts ?? []).some(issue => issue.where?.startsWith('page/'));
+  const upgrade = async (discardPageConflicts = false) => {
     if (!story.card || !target) return;
     setUpgrading(true);
-    const result = await desk.run(() => desk.call('story.rebind', { story: story.id, packId: story.card!.id, version: target }));
+    const result = await desk.run(() => desk.call('story.rebind', {
+      story: story.id, packId: story.card!.id, version: target, ...(discardPageConflicts ? { discardPageConflicts: true } : {}),
+    }));
     setUpgrading(false);
     if (!result) return;
     const issues = result.migration?.conflicts ?? [];
@@ -169,7 +172,10 @@ export function StoryDrawer() {
     {story.card && <p className="pt-dim pt-edition">本故事使用 {story.card.version}</p>}
     {story.card && target && target !== story.card.version && <div className="pt-notice pt-edition"><Icon name="spark" size={15} />
       <p>{shelf?.recommendedPack ? '可换到推荐版' : '这张卡有新版'} {target}。换版前会备份，原有进度按版本衔接。</p>
-      <Button small disabled={upgrading} onClick={() => void upgrade()}>{upgrading ? '正在衔接…' : '升级这段故事'}</Button></div>}
+      <div className="pt-row">
+        <Button small disabled={upgrading} onClick={() => void upgrade(false)}>{upgrading ? '正在衔接…' : '升级这段故事'}</Button>
+        {pageConflict && <Button small disabled={upgrading} onClick={() => void upgrade(true)}>忽略过时页面暂存并升级</Button>}
+      </div></div>}
     {story.problem ? <p className="pt-notice"><Icon name="warn" size={15} />{story.problem}</p> : null}
     <Field label="故事的名字" value={title} onChange={setTitle} />
     <section className="pt-board"><h4>你是谁<small>{mine ? (story.own ? '这段故事单独改过' : '跟着书架上的那位变') : '只在这段故事里'}</small></h4><WhoPicker value={story.who} onPick={(id) => void desk.playAs(id)} /><Field label="名字" value={user} onChange={setUser} /><Area label="样貌、身份、来历" value={persona} onChange={setPersona} rows={3} hint={mine ? '在这里改，只算这段故事的。想处处都变，去「身份」里改。' : '主笔和角色都会照着来。'} />

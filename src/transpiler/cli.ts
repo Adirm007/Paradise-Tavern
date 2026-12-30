@@ -8,6 +8,7 @@ import { captureReviewSnapshot, verifiedRun } from '../shared/evolution';
 import { PACK_FILES, type CompileHandoff, type LoreRecord, type ReviewLedger, type DependencyGraph,
   type SourceRef, type ReviewSnapshot, type CompileEvidence } from '../shared/pack';
 import { readCard } from './card-reader';
+import { auditPack } from './audit';
 import { compileCard, slugOf, writePack, type CompileOptions } from './compile';
 import { buildDependencyGraph, dependencyOccurrences, traceDependency } from './dependency';
 import { CompileCache, fingerprintInputs, reviewFingerprint } from './cache';
@@ -30,6 +31,7 @@ const HELP = [
   'transpile increment|evolve <definition-file> [--out dir]',
   'transpile compile <inputs...> --out dir [--overlay file] [--id packId] [--ledger file]',
   'transpile gate <pack>',
+  'transpile audit <pack> [--full]',
   '--chain [--chain-offset N --chain-limit N --text-limit N]  --cache <dir>',
 ];
 
@@ -169,6 +171,11 @@ async function main(): Promise<number> {
     const report = checkPack(inputs[0]!);
     await print({ ...report, pending: report.pending.length, pendingItems: report.pending });
     return report.ok ? 0 : 1;
+  }
+  if (command === 'audit') {
+    const report = await auditPack(inputs[0]!, { maxOpenings: flags.full ? Infinity : 5 });
+    await print(report);
+    return report.ok ? 0 : 2;
   }
   if (command === 'increment' || command === 'evolve') {
     const artifact = await compileMechanism(readMechanism(inputs[0]!), { signal, onProgress: progress });

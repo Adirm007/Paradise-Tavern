@@ -13,6 +13,9 @@
 }
 .pt-chat-settings { display: grid; gap: 15px; min-width: 0; }
 .pt-chat-settings select { color: var(--pt-ink); background: var(--pt-bg); border: var(--hair); padding: 7px 12px; border-radius: 8px; max-width: 100%; }
+.pt-chat-adv-body { display: grid; gap: 10px; padding-top: 10px; }
+.pt-chat-adv-body label { display: grid; gap: 5px; font-size: 13px; color: var(--pt-ink-2); }
+.pt-chat-adv-body input { color: var(--pt-ink); background: var(--pt-bg); border: var(--hair); padding: 7px 10px; border-radius: 8px; max-width: 100%; }
 .pt-modal-body:has(.pt-chat-sample) { grid-auto-rows: max-content; }
 .pt-modal-body:has(.pt-chat-sample) .pt-code { height: 30vh; min-height: 175px; }
 .pt-chat-sample { border-radius: 12px; overflow: hidden; background: var(--pt-chat-bg); padding-bottom: 16px; }

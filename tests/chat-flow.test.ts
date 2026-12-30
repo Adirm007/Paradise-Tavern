@@ -387,3 +387,132 @@ test('一起听只分享用户选中的节目元数据，播客与音乐区分�
   assert.equal(story.waiting(), null);
   await assert.rejects(call('cloud', 'unknown-command'));
 });
+
+
+test('活人通讯：自动注入角色 Lore、过滤无关与自产回声记忆、独立近况、公共防重与分模型', async () => {
+  const engine = await pluggedWith([chat], 'album');
+  const story = await newStory(engine, 'album');
+  engine.mods.set(null, { chat: { on: true, settings: { life: 'normal', model: 'pro', worldModel: 'flash' } } });
+  const call = (op: string, input?: unknown) => engine.mods.panel(story, 'chat', op, input);
+  const { backstage } = engine.mods;
+  await engine.modTool('chat', { op: 'say', text: '好友 阿棠\n好友 小满\n资料 阿棠｜网名 书屋阿棠｜状态 泡茶中\n资料 阿棠｜网名 书屋阿棠｜状态 泡茶中\n群 书屋日常｜阿棠、小满' });
+  // Identical profile updates are silently deduplicated.
+  assert.equal(new Log(story, story.head).entries().filter((r) => r.kind === 'profile').length, 1);
+
+  await play(engine, story, '记下两件事', {
+    prose: '书屋里飘着茶香。',
+  });
+  story.memory.remember(story.head, [
+    { kind: 'event', text: '阿棠整理了旧书架', who: ['阿棠'] },
+    { kind: 'event', text: '小满和老周在修怀表', who: ['小满', '老周'] },
+    // Self-generated chat memory should not echo back into chat briefs.
+    { kind: 'event', text: '阿棠在聊天里复读了旧书架', who: ['阿棠'], src: 'chat' },
+  ], { user: '林越' });
+
+  // Send a DM to 阿棠 and inspect her brief (DMs jump ahead of pending wakes).
+  await call('send', { id: '阿棠', parts: ['今晚吃啥？'] });
+  const dmOrder = backstage.order(story, 'chat', 'dm-tang')!;
+  const dmOpen = (await engine.modTool('chat', { op: 'open' }, dmOrder.order) as { text: string }).text;
+  assert.match(dmOpen, /活人通讯准则/, '私聊常驻活人准则');
+  assert.match(dmOpen, /人物设定 · 阿棠[\s\S]*看店的，话少/, '多角色卡自动注入该角色 Lore');
+  assert.match(dmOpen, /阿棠整理了旧书架/, '保留与该角色相关的记忆');
+  assert.doesNotMatch(dmOpen, /小满和老周在修怀表/, '过滤与阿棠无关的他人事件记忆');
+  assert.doesNotMatch(dmOpen, /阿棠在聊天里复读了旧书架/, '不回灌通讯自产记忆');
+  assert.equal(engine.mods.staff(story, 'chat').model, 'pro', '私聊走私聊模型');
+
+  // 阿棠 replies and records her off-screen life + cooldowns.
+  const dmReply = await engine.modTool('chat', {
+    op: 'say',
+    text: '消息 阿棠｜刚煮了乌冬面\n近况 阿棠｜在做 擦柜台｜小事 惦记着去淘绝版推理书｜心情 悠闲｜避重复 旧书架、带伞',
+  }, dmOrder.order) as { text: string };
+  assert.match(dmReply.text, /办完了/);
+  new Log(story, story.head).release();
+
+  // Next message to 阿棠 receives her personal life snapshot & cooldowns.
+  await call('send', { id: '阿棠', parts: ['听着挺香'] });
+  const dmOrder2 = backstage.order(story, 'chat', 'dm-tang')!;
+  const dmOpen2 = (await engine.modTool('chat', { op: 'open' }, dmOrder2.order) as { text: string }).text;
+  assert.match(dmOpen2, /惦记着去淘绝版推理书/);
+  assert.match(dmOpen2, /旧书架/);
+  await engine.modTool('chat', { op: 'say', text: '消息 阿棠｜分你一碗？' }, dmOrder2.order);
+
+  // Public wake sees existing friends, groups, life overview, recent DM peer names, and uses worldModel — without leaking DM text.
+  new Log(story, story.head).add({ kind: 'wake', who: '', body: { reason: '幕间' }, src: 'player' });
+  assert.equal(engine.mods.staff(story, 'chat').model, 'flash', '公共世界走独立世界模型');
+  const pubOrder = backstage.order(story, 'chat', 'pub-world')!;
+  const pubOpen = (await engine.modTool('chat', { op: 'open' }, pubOrder.order) as { text: string }).text;
+  assert.match(pubOpen, /真实世界通讯准则/);
+  assert.match(pubOpen, /已有好友[\s\S]*书屋阿棠/);
+  assert.match(pubOpen, /群聊[\s\S]*书屋日常/);
+  assert.match(pubOpen, /近期刚私聊过[\s\S]*阿棠/);
+  assert.match(pubOpen, /各人近况[\s\S]*惦记着去淘绝版推理书/);
+  assert.doesNotMatch(pubOpen, /今晚吃啥|刚煮了乌冬面|分你一碗/, '公共视角严禁泄漏私聊正文');
+});
+
+test('跨卡通用智能好感对接：自动避开派生表、日常平滑蓄力、灵魂深谈/告白直通、可配置档位与分支回滚', async () => {
+  const engine = await pluggedWith([chat], 'harbor');
+  const story = await newStory(engine, 'harbor');
+  engine.mods.set(null, { chat: { on: true, settings: { life: 'quiet', state: true, affinity: 'smart' } } });
+  const call = (op: string, input?: unknown) => engine.mods.panel(story, 'chat', op, input);
+  const view = () => call('open') as Promise<Snapshot>;
+  const { backstage } = engine.mods;
+  const bond = () => Number((story.state(story.head) as any).人物.阿舟.好感);
+  await call('add', ['阿舟']);
+  const snap = await view();
+  assert.equal(snap.affinities.find((a) => a.who === '阿舟')?.path.join('.'), '人物.阿舟.好感');
+  assert.equal(bond(), 10);
+
+  const chatOnce = async (playerText: string, agentLines: string) => {
+    await call('send', { id: '阿舟', parts: [playerText] });
+    const order = backstage.order(story, 'chat', 'dm-zhou')!;
+    const opened = (await engine.modTool('chat', { op: 'open' }, order.order) as { text: string }).text;
+    const reply = (await engine.modTool('chat', { op: 'say', text: agentLines }, order.order) as { text: string }).text;
+    new Log(story, story.head).release();
+    return { opened, reply };
+  };
+
+  // Routine chat: 2 pulses accumulate without jumping; 3rd pulse cashes in +1.
+  const r1 = await chatOnce('早啊', '消息 阿舟｜早\n心意 阿舟｜微暖｜打招呼');
+  assert.match(r1.opened, /好感现况[\s\S]*当前值":10/);
+  assert.equal(bond(), 10);
+  await chatOnce('给你带了热咖啡', '消息 阿舟｜谢了\n心意 阿舟｜微暖｜热咖啡');
+  assert.equal(bond(), 10);
+  const r3 = await chatOnce('天冷注意手伤', '消息 阿舟｜记着呢\n心意 阿舟｜微暖｜关心旧伤');
+  assert.equal(bond(), 11, r3.reply);
+  assert.match(r3.reply, /10→11/);
+
+  // Diminishing returns: 2nd routine gain in the same turn requires 4 units (2 + 2), never hits a hard wall.
+  await chatOnce('顺口聊聊码头趣事', '消息 阿舟｜哈哈\n心意 阿舟｜暖心｜投机');
+  assert.equal(bond(), 11);
+  await chatOnce('又接了个冷笑话', '消息 阿舟｜行啊你\n心意 阿舟｜暖心｜逗笑');
+  assert.equal(bond(), 12);
+
+  // Emotional milestones: soul-deep talk (+3) and confession (+5) both land naturally without artificial turn-1 lock.
+  const deep = await chatOnce('其实我一直很怕失去重要的人', '消息 阿舟｜……我也是。\n心意 阿舟｜动容 +3｜深夜坦诚剖白');
+  assert.equal(bond(), 15, deep.reply);
+  const confess = await chatOnce('阿舟，我喜欢你，不是一时兴起', '消息 阿舟｜……笨蛋，我也一样。\n心意 阿舟｜心动 +5｜铺垫充分的线上告白');
+  assert.equal(bond(), 20, confess.reply);
+
+  // Duplicate identical milestone right away does not double-count.
+  await chatOnce('真的吗', '消息 阿舟｜真的\n心意 阿舟｜心动 +5｜铺垫充分的线上告白');
+  assert.equal(bond(), 20);
+
+  // Negative milestone drops cleanly.
+  await chatOnce('刚才开玩笑的', '消息 阿舟｜……\n心意 阿舟｜裂痕 -4｜拿真心开玩笑');
+  assert.equal(bond(), 16);
+
+  // Public wake cannot mutate affinity.
+  new Log(story, story.head).add({ kind: 'wake', who: '', body: { reason: '幕间' }, src: 'player' });
+  const pub = backstage.order(story, 'chat', 'pub-harbor')!;
+  const pubRes = (await engine.modTool('chat', { op: 'say', text: '心意 阿舟｜心动 +5｜越权尝试' }, pub.order) as { text: string }).text;
+  assert.match(pubRes, /公共视角不结算心意/);
+  assert.equal(bond(), 16);
+
+  // Configurable mode: open removes per-turn cap; off disables writes completely.
+  engine.mods.set(story, { chat: { settings: { affinity: 'open' } } });
+  await chatOnce('认真道歉并补上承诺', '消息 阿舟｜下不为例\n心意 阿舟｜心动 +8｜诚恳挽回');
+  assert.equal(bond(), 24);
+  engine.mods.set(story, { chat: { settings: { affinity: 'off' } } });
+  await chatOnce('随便聊聊', '消息 阿舟｜嗯\n心意 阿舟｜心动 +5｜关闭时不生效');
+  assert.equal(bond(), 24);
+});

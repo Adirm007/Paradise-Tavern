@@ -1,13 +1,17 @@
 /** Where the rows of the phone lie. They hang on scenes like everything else a story remembers, so a reroll, a rollback or another branch needs no rule of its own. */
 import type { Story } from '../../core/story';
+import { AFFINITY_TABLES } from './affinity';
 import { readHour, clockText, type Hour } from './clock';
+import { LIFE_TABLES } from './life';
 import { fold, type Bodies, type Entry, type Kind, type Phone, type Source } from './world';
 
 export const TABLES = `
 CREATE TABLE IF NOT EXISTS chat_log (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL CHECK (kind <> ''), who TEXT NOT NULL, room TEXT NOT NULL DEFAULT '', ref INTEGER NOT NULL DEFAULT 0 CHECK (ref >= 0), body TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(body)),
   vis TEXT NOT NULL DEFAULT '', src TEXT NOT NULL CHECK (src IN ('agent', 'player', 'import')), clock TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, born_turn INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS chat_log_born ON chat_log (born_turn, at, id);
-CREATE INDEX IF NOT EXISTS chat_log_at ON chat_log (at);`;
+CREATE INDEX IF NOT EXISTS chat_log_at ON chat_log (at);
+${LIFE_TABLES}
+${AFFINITY_TABLES}`;
 
 type Row = Record<string, any>;
 const entryOf = (row: Row): Entry => ({ id: Number(row.id), kind: row.kind as Kind, who: String(row.who), room: String(row.room), ref: Number(row.ref), body: JSON.parse(String(row.body)) as Bodies[Kind], vis: String(row.vis), src: row.src as Source, clock: String(row.clock), at: Number(row.at), born: Number(row.born_turn), depth: Number(row.depth) }) as Entry;

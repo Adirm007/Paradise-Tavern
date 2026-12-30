@@ -43,7 +43,14 @@ export const note = (event: HookEvent, phrase: string, key: string): boolean => 
 /** Only route fields go to the host. The tool provides the actual workshop and versioned evidence. */
 export function compileRoute(event: HookEvent, target: string, intent: CompileIntent, phrase: string) {
   const id = target.slice(4);
-  const route = { tool: 'rp_compile_card', arguments: { job: target }, skill: 'paradise-transpile', intent };
+  const route = {
+    tool: 'rp_compile_card',
+    arguments: { job: target },
+    skill: 'paradise-transpile',
+    intent,
+    workflow: 'plan-before-compile',
+    instruction: '先调 rp_compile_card 读取作业与工坊摸底材料，按 paradise-transpile 完成全量摸底（并对已有技术拆包跑 audit 体检），向玩家提交《整卡进化计划》等待明确敲定；敲定后再改写 overlay、清理不可运行的旧 ST 壳子与双轨协议，通过 gate 与 audit 后沿同根作业发布。',
+  };
   const file = path.join(resolveDataDir({ argv: [], allowFallback: true }), 'library.db');
   if (!existsSync(file)) return { ...route, found: false };
   const conversation = event.conversationId;

@@ -7,7 +7,7 @@ import type { Bodies, Kind, Part, Scope } from './world';
 
 /** One thing somebody did, as it was written. `ref` 0 stands for whatever was posted just above. */
 export interface Draft {
-  kind: Kind | 'accept' | 'withdraw' | 'note';
+  kind: Kind | 'accept' | 'withdraw' | 'note' | 'life' | 'affinity';
   /** Empty for a stranger who did not give a name. */
   who: string;
   /** The group, the board, or the other of two who write each other. */
@@ -149,6 +149,51 @@ const VERBS: readonly [string, Make][] = [
   }],
   ['投给|投票给|票', ({ who, ref }, segments) => (who && ref && segments[0] ? { kind: 'vote', who, ref, body: { choices: namesIn(segments[0]) } } : null)], ['领取|领|收下|领红包|收款', ({ who, ref }) => (who ? { kind: 'take', who, ref } : null)], ['退回|退还', ({ who, ref }) => (who ? { kind: 'take', who, ref, body: { back: true } } : null)],
   ['推送|公众号|推文|文章', ({ who }, segments) => { const title = spoken((segments[0] ?? '').replace(/^标题\s*[:：]?\s*/, '')); return who && title ? { kind: 'say', who, body: { t: 'article', text: title, body: segments.slice(1).map(spoken).join('\n') } } : null; }],
+  ['近况|生活|个人近况', ({ who }, segments) => {
+    if (!who || !segments.length) return null;
+    const body: Record<string, unknown> = {};
+    const threads: string[] = [];
+    const cooldowns: string[] = [];
+    for (const raw of segments) {
+      const item = raw.trim();
+      const doing = /^(?:在做|正在|忙|此刻|状态)\s*[:：]?\s*(.+)$/.exec(item);
+      if (doing) { body.doing = spoken(doing[1]!); continue; }
+      const mood = /^(?:心情|情绪|感受)\s*[:：]?\s*(.+)$/.exec(item);
+      if (mood) { body.mood = spoken(mood[1]!); continue; }
+      const cool = /^(?:避重复|冷却|聊过|忌提|别再提|刚聊过)\s*[:：]?\s*(.+)$/.exec(item);
+      if (cool) { cooldowns.push(...namesIn(cool[1]!)); continue; }
+      const thread = /^(?:小事|日常|近况|支线|挂念|念头)\s*[:：]?\s*(.+)$/.exec(item);
+      threads.push(spoken(thread ? thread[1]! : item));
+    }
+    if (threads.length) body.threads = threads;
+    if (cooldowns.length) body.cooldowns = cooldowns;
+    return Object.keys(body).length ? { kind: 'life', who, body } : null;
+  }],
+  ['心意|好感|好感度', ({ who }, segments) => {
+    if (!who || !segments.length) return null;
+    const first = spoken(segments[0] ?? '');
+    const reason = segments.slice(1).map(spoken).filter(Boolean).join('；');
+    const signed = /([+-]\s*\d+)/.exec(first);
+    const num = signed ? Number(signed[1]!.replace(/\s+/g, '')) : null;
+    if (/^(?:无|无变化|不变|0)$/.test(first)) return { kind: 'affinity', who, body: { mode: 'pulse', units: 0, reason } };
+    if (/^(?:动容|触动|深谈|破防|心动|告白|定情|心意相通|突破|转折|节点)/.test(first)) {
+      const units = num !== null && num !== 0 ? num : /心动|告白|定情|心意相通/.test(first) ? 5 : 3;
+      return { kind: 'affinity', who, body: { mode: 'milestone', units, reason } };
+    }
+    if (/^(?:裂痕|决裂|翻脸|重创|寒心|厌恶|崩裂)/.test(first)) {
+      const units = num !== null && num !== 0 ? -Math.abs(num) : /决裂|翻脸|崩裂/.test(first) ? -5 : -3;
+      return { kind: 'affinity', who, body: { mode: 'milestone', units, reason } };
+    }
+    if (/^(?:微暖|小暖|开心|愉快|投机)/.test(first)) return { kind: 'affinity', who, body: { mode: 'pulse', units: 1, reason } };
+    if (/^(?:暖心|很暖|高兴|贴心|亲近)/.test(first)) return { kind: 'affinity', who, body: { mode: 'pulse', units: 2, reason } };
+    if (/^(?:微恼|扫兴|略烦|小气|不快)/.test(first)) return { kind: 'affinity', who, body: { mode: 'pulse', units: -1, reason } };
+    if (/^(?:冷淡|敷衍|冒犯|生气|反感|踩雷)/.test(first)) return { kind: 'affinity', who, body: { mode: 'pulse', units: -2, reason } };
+    if (num !== null && num !== 0) {
+      const mode = Math.abs(num) >= 3 ? 'milestone' : 'pulse';
+      return { kind: 'affinity', who, body: { mode, units: num, reason } };
+    }
+    return null;
+  }],
   ['撤下|收回|作废', ({ ref }) => (ref ? { kind: 'withdraw', ref } : null)], ['应用|应用名', ({ rest }) => (rest ? { kind: 'app', body: { name: rest } } : null)],
 ];
 const TABLE = VERBS.flatMap(([names, make]) => names.split('|').map((name): [string, Make] => [name, make])).sort((a, b) => b[0].length - a[0].length);

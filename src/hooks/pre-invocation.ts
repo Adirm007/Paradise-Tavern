@@ -26,7 +26,7 @@ answer((event) => {
   if (Number(event.invocationNum ?? 0) !== 0 && !fresh) return null;
   if (compile?.target.startsWith('job:')) return inject(JSON.stringify(compileRoute(event, compile.target, compile.intent, phrase)));
   const card = compile?.target;
-  if (card) return inject(`乐园书库：一张卡还有待编译项。按 paradise-transpile 技能处理 ${card.trim()}：先用 rp_compile_card 取回清单，逐项补进 overlay，直到零待编译并入库。`);
+  if (card) return inject(`乐园书库：收到编译/补编任务 ${card.trim()}。按 paradise-transpile 技能执行：先取回清单与原件完成全量摸底（已有拆包产物时先跑 audit 体检），向玩家提交《整卡进化计划》并等玩家明确敲定后，再改写 overlay、彻底清理不可运行的旧 ST 壳子与双轨协议，最终通过 gate 与 audit 双体检后入库发布。`);
   if (token) return inject(`乐园书库：玩家在面板里写好了行动。先调用 rp_begin_turn（turn_token ${token}；若仍看得到上一次回合包，带上当时的 ctx），把各页读完，再把整幕正文与状态、记忆一次交给 rp_commit_turn。剧情只写进工具参数，主对话最后只回一句落幕。`);
   const ticket = RELAY.exec(text)?.[0].toUpperCase();
   if (ticket) return inject(`乐园书库：玩家把故事接到了这个对话。先调用 rp_resume（ticket ${ticket}），再按返回的提示继续。`);

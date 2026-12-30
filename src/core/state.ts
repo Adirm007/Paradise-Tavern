@@ -195,17 +195,18 @@ export function applyGuarded(source: Tree, ops: ScopedOp[], options: GuardOption
     if (rule?.readonly && !free) { refuse('只读字段，由规则维护'); continue; }
     const pair = main && options.notes[target.join('.')] !== undefined && Array.isArray(readPath(tree, target)) && (readPath(tree, target) as Json[]).length === 2;
     const place = pair ? [...target, '0'] : target;
+    const strict = main && options.schema.strict;
     const exists = hasPath(tree, place);
     const before = structuredClone(readPath(tree, place)) as Json | undefined;
     if (!exists && !free && (op.op === 'set' || op.op === 'inc' || op.op === 'insert' || op.op === 'move')) {
       const parent = place.slice(0, -1);
-      const allowed = fields.known(target) || (main && options.schema.open.includes(parent.join('.'))) || parent.length === 0 ? !options.schema.strict || fields.known(target) || (main && options.schema.open.includes(parent.join('.'))) : hasPath(tree, parent) && !options.schema.strict;
+      const allowed = !main || (fields.known(target) || (main && options.schema.open.includes(parent.join('.'))) || parent.length === 0 ? !strict || fields.known(target) || (main && options.schema.open.includes(parent.join('.'))) : hasPath(tree, parent) && !strict);
       if (!allowed) {
         const near = fields.similar(target);
         refuse(`没有这个字段${near.length ? `，是不是 ${near.join('、')}？` : hasPath(tree, parent) ? '' : `（上一级 ${formatPath(parent)} 也不存在）`}`);
         continue;
       }
-      if (op.op === 'inc' && !fields.known(target)) { refuse('字段还不存在，先用 = 给它一个初值'); continue; }
+      if (op.op === 'inc' && main && !fields.known(target)) { refuse('字段还不存在，先用 = 给它一个初值'); continue; }
     }
     if ((op.op === 'remove' || op.op === 'pull') && !exists) { refuse('字段不存在'); continue; }
     try {
@@ -222,7 +223,7 @@ export function applyGuarded(source: Tree, ops: ScopedOp[], options: GuardOption
         if (settled.error && !free) { refuse(settled.error); continue; }
         next = { ...op, value: settled.value };
       }
-      applyOp(tree, next, { create: free || !options.schema.strict || fields.known(target) });
+      applyOp(tree, next, { create: free || !strict || fields.known(target) });
       if (isPlainObject(readPath(tree, target)) && (op.op === 'set' || op.op === 'insert')) clampInside(tree, target, fields, result.notices);
       const after = structuredClone(readPath(tree, place)) as Json | undefined;
       const shown = op.op === 'insert' && (op.key === null || op.key === '-') ? { before: before ?? null, after: after ?? null } : { before: before ?? null, after: after ?? null };

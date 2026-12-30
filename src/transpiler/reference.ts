@@ -19,7 +19,7 @@ import { expandEvents, hasEvents } from './xiaobaix';
 type Tree = Record<string, Json>;
 interface Target { root: 'state' | 'symbol'; path: string[] }
 
-export interface ReferenceCaseInput { record: LoreRecord; source: string; original?: string; includes: string[] }
+export interface ReferenceCaseInput { record: LoreRecord; source: string; original?: string; includes: string[]; nativeRewrite?: boolean }
 interface Observation { ok: boolean; text: string; changes: Change[] }
 type Answers = Record<string, Observation>[];
 export interface ReferenceResult {
@@ -148,7 +148,7 @@ export async function compareWithReference(cases: ReferenceCaseInput[], all: Map
   const errors: string[] = [];
   const revised = (item: ReferenceCaseInput) => item.source;
   const hasOverlay = [...all.values(), ...cases].some(item => original(item) !== item.source);
-  const rawCases = cases.filter(item => !unavailable(item));
+  const rawCases = cases.filter(item => !item.nativeRewrite && !unavailable(item));
   const revisedCases = hasOverlay ? cases.filter(item => !unavailable(item, revised)) : rawCases;
   const evaluate = async (usable: ReferenceCaseInput[], baseline: typeof original, side: string): Promise<Answers> => {
     if (!usable.length) return [];
@@ -171,11 +171,12 @@ export async function compareWithReference(cases: ReferenceCaseInput[], all: Map
   const patched = hasOverlay ? await evaluate(revisedCases, revised, 'overlaid') : raw;
   const comparisons: ReferenceResult[] = report.comparisons = [];
   for (const item of cases) {
-    const { id, title } = item.record;
-    const rawReason = unavailable(item);
-    const overlayReason = hasOverlay ? unavailable(item, revised) : rawReason;
-    if (rawReason) uncovered(item, rawReason);
-    if (rawReason && overlayReason) continue;
+    const { id, title, nativeRewrite } = { id: item.record.id, title: item.record.title, nativeRewrite: Boolean(item.nativeRewrite) };
+    const rawReason = nativeRewrite ? undefined : unavailable(item);
+    const overlayReason = hasOverlay || nativeRewrite ? unavailable(item, revised) : rawReason;
+    if (!nativeRewrite && rawReason) uncovered(item, rawReason);
+    if (nativeRewrite && overlayReason) { uncovered(item, overlayReason); continue; }
+    if (!nativeRewrite && rawReason && overlayReason) continue;
     input.scenarios.forEach((scenario, index) => {
       const sampleErrors = (scenario as ReferenceScenario & { sampleErrors?: string[] }).sampleErrors;
       if (sampleErrors?.length) { if (!rawReason) uncovered(item, sampleErrors.join('；'), index); return; }
@@ -206,10 +207,11 @@ export async function compareWithReference(cases: ReferenceCaseInput[], all: Map
           ...(changed && { reason:'变量写入差异', expectedChanges:left.changes, actualChanges:right.changes }) };
       };
       const first = raw[index]?.[id], second = patched[index]?.[id];
-      if (hasOverlay) comparisons.push(compare('rawOriginal', 'overlaid', first, second, rawReason ?? overlayReason));
-      comparisons.push(compare('overlaid', 'slicedOrNative', second, actual, overlayReason));
-      if (rawReason) return;
-      const summary = compare('rawOriginal', 'slicedOrNative', first, actual);
+      if (hasOverlay && !nativeRewrite) comparisons.push(compare('rawOriginal', 'overlaid', first, second, rawReason ?? overlayReason));
+      const overlaidCheck = compare('overlaid', 'slicedOrNative', second, actual, overlayReason);
+      comparisons.push(overlaidCheck);
+      if (!nativeRewrite && rawReason) return;
+      const summary = nativeRewrite ? overlaidCheck : compare('rawOriginal', 'slicedOrNative', first, actual);
       if (summary.status === 'uncovered') { uncovered(item, summary.reason!, index); return; }
       report.compared++;
       report.results.push(summary);

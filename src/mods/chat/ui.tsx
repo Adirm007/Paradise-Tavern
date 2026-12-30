@@ -16,13 +16,35 @@ import { ME, gist } from './world';
 type Status = ReturnType<typeof status>;
 export const badge = (here: StoryModView) => (here.view as Status | undefined)?.unread ?? 0;
 export function ChatSettings({ settings, set }: { settings: ModSettings; set(value: ModSettings): void }) {
-  const [rules, change] = useState(String(settings.rules));
+  const [rules, change] = useState(String(settings.rules ?? ''));
+  const [affinityPath, setPath] = useState(String(settings.affinityPath ?? ''));
+  const [affinityCap, setCap] = useState(String(Number(settings.affinityCap ?? 0) || ''));
+  const parsedCap = Math.max(0, Math.floor(Number(affinityCap) || 0));
+  const savedCap = Math.max(0, Math.floor(Number(settings.affinityCap ?? 0) || 0));
   return <div className="pt-chat-settings">
-    <div className="pt-row"><label>幕间活动　<select value={String(settings.life)} onChange={(e) => set({ life: e.target.value })}><option value="quiet">安静 · 仅回应</option><option value="normal">日常</option><option value="busy">热闹</option></select></label>
-    <label>后台模型　<select value={String(settings.model)} onChange={(e) => set({ model: e.target.value })}>{TIERS.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}</select></label></div>
-    <Switch label="允许通讯更新故事状态" on={!!settings.state} onChange={(state) => set({ state })}/>
+    <div className="pt-row">
+      <label>幕间活动　<select value={String(settings.life)} onChange={(e) => set({ life: e.target.value })}><option value="quiet">安静 · 仅回应</option><option value="normal">日常</option><option value="busy">热闹</option></select></label>
+      <label>私聊模型　<select value={String(settings.model)} onChange={(e) => set({ model: e.target.value })}>{TIERS.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}</select></label>
+      <label>世界/群聊模型　<select value={String(settings.worldModel ?? '')} onChange={(e) => set({ worldModel: e.target.value })}><option value="">跟随私聊模型</option>{TIERS.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}</select></label>
+    </div>
+    <Switch label="允许通讯更新故事状态（转账与好感联动）" on={!!settings.state} onChange={(state) => set({ state })}/>
+    {!!settings.state && <div className="pt-row">
+      <label>好感联动　<select value={String(settings.affinity ?? 'smart')} onChange={(e) => set({ affinity: e.target.value })}>
+        <option value="smart">自然智能（日常平滑蓄力 + 告白/深谈直通）</option>
+        <option value="open">宽松自由（无单幕上限，按真实感情评判）</option>
+        <option value="gentle">克制（较慢蓄力，单幕上限 4）</option>
+        <option value="off">关闭</option>
+      </select></label>
+    </div>}
+    {!!settings.state && String(settings.affinity ?? 'smart') !== 'off' && <details className="pt-chat-adv"><summary>高级好感对接（通用跨卡，默认全自动）</summary>
+      <div className="pt-chat-adv-body">
+        <label>单幕正向参考上限（0 = 跟随档位默认）<input type="number" min={0} max={100} placeholder="0（智能默认 12 / 宽松不限）" value={affinityCap} onChange={(e) => setCap(e.target.value)}/></label>
+        <label>好感字段路径覆盖（留空全自动避开派生表）<input placeholder="例：角色列表.{name}.好感度" value={affinityPath} onChange={(e) => setPath(e.target.value)}/></label>
+        <Button disabled={affinityPath === String(settings.affinityPath ?? '') && parsedCap === savedCap} onClick={() => set({ affinityPath: affinityPath.trim(), affinityCap: parsedCap })}>保存好感设置</Button>
+      </div>
+    </details>}
     <Skins settings={settings} set={set}/>
-    <details><summary>自定义通讯规则</summary><Area value={rules} onChange={change}/><Button disabled={rules === settings.rules} onClick={() => set({ rules })}>保存</Button></details>
+    <details><summary>自定义通讯规则（优先于内置活人准则）</summary><Area value={rules} onChange={change}/><Button disabled={rules === settings.rules} onClick={() => set({ rules })}>保存</Button></details>
   </div>;
 }
 

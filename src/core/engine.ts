@@ -491,7 +491,7 @@ export class ParadiseEngine {
     }
   }
 
-  rebind(story: Story, packId: string, version?: string): AppApi['story.rebind']['out'] | Promise<AppApi['story.rebind']['out']> {
+  rebind(story: Story, packId: string, version?: string, options: { discardPageConflicts?: boolean } = {}): AppApi['story.rebind']['out'] | Promise<AppApi['story.rebind']['out']> {
     const selected = this.selected(packId, version);
     if (!selected.version) throw new Refusal('书库里没有这张卡的可用版本');
     const target = this.packs.load(packId, selected.version, selected.reviewVersion);
@@ -526,9 +526,12 @@ export class ParadiseEngine {
       const tasks = taskList(story, head).map(t => backgroundTask(story, t.id));
       const schedules = sim.list(head);
       const worldTime = story.db.chain(head).reverse().map(t => story.db.pref<{until:number}>('world:report:' + t)?.until).find(v => v != null);
-      const pageWrites = story.db.all("SELECT value FROM prefs WHERE key GLOB 'page:conflict:*'").flatMap(row => {
+      const conflictRows = story.db.all("SELECT key, value FROM prefs WHERE key GLOB 'page:conflict:*'");
+      const pageWrites = options.discardPageConflicts ? [] : conflictRows.flatMap(row => {
         const value = JSON.parse(row.value);
-        return value.baseline?.head === head ? value.changes ?? [] : [];
+        if (value.kind === 'page.keep' || value.baseline?.head !== head) return [];
+        return this.normalizePageStateDeltas(value.changes ?? [], from.manifest.state.framework)
+          .filter(change => !(!change.system && !change.scope && change.path?.[0] === 'storage'));
       });
       const result = await migratePack({ from: originalPack(from), to: target, baseTurn: head, tree: before,
         stores: snapshot.store.stores, defaults: baseTree(target, castOf(story, target)), revisions: activeRevisions(story, head),
@@ -552,6 +555,12 @@ export class ParadiseEngine {
         migration.successorTurn = turn;
         story.setInfo(turn, { packMigration: migration });
         story.db.setPref('migration:' + head, undefined);
+        for (const row of conflictRows) {
+          const value = JSON.parse(row.value);
+          if (options.discardPageConflicts || value.baseline?.head === head || value.kind === 'page.keep') {
+            story.db.setPref(String(row.key), undefined);
+          }
+        }
         for (const [i,r] of revisions.entries()) {
           insertRevision(story, r, writeArtifact(story, r.artifact));
           story.db.run('UPDATE mechanism_revisions SET review_version=? WHERE id=?', next.manifest.reviewVersion ?? null, r.id);
@@ -1152,6 +1161,24 @@ export class ParadiseEngine {
       b.rev <= story.db.meta().rev && b.page === page && (!b.stamp || b.stamp === pack.effective.stamp);
   }
 
+  /** MVU chat variables live under `$vars` in legacy snapshots; map them onto `native/chat` so card UI writes pass the state guard. */
+  private normalizePageStateDeltas(list: PageDelta[], framework: boolean): PageDelta[] {
+    if (!framework) return list;
+    const isRecord = (v: unknown): v is Tree => typeof v === 'object' && v !== null && !Array.isArray(v);
+    const out: PageDelta[] = [];
+    for (const edit of list) {
+      if (edit.system || edit.scope || edit.path[0] !== '$vars') { out.push(edit); continue; }
+      if (edit.path.length > 1) {
+        out.push({ ...edit, path: edit.path.slice(1), system: 'native', scope: 'chat' });
+        continue;
+      }
+      const prev = isRecord(edit.before) ? edit.before : {};
+      const next = isRecord(edit.after) ? edit.after : {};
+      for (const child of deltas(prev, next)) out.push({ ...child, system: 'native', scope: 'chat' });
+    }
+    return out;
+  }
+
   private pageWrite(story: Story, kind: 'page.state' | 'page.keep',
       write: PageWrite & { rev?: number; tree?: Tree; store?: ScriptStore; globals?: Tree; by?: string }): Promise<PageWriteResult> {
     return story.exclusive(async () => {
@@ -1195,12 +1222,19 @@ export class ParadiseEngine {
           compartment(priorStore.script[id] ?? {}, value, 'helper', 'script:' + id);
         if (write.store.storage) compartment(priorStore.storage as Tree, write.store.storage as Tree, undefined, undefined, ['storage']);
       }
-      const changes = write.changes ?? (kind === 'page.state' ? deltas(seen?.tree ?? oldTree ?? before, write.tree!) : [
+      const rawChanges = write.changes ?? (kind === 'page.state' ? deltas(seen?.tree ?? oldTree ?? before, write.tree!) : [
         ...storageChanges,
         ...write.globals ? deltas(seen?.globals ?? {}, write.globals).map(c => ({ ...c, system: 'native', scope: 'global' })) : [],
       ]);
+      const changes = kind === 'page.state' ? this.normalizePageStateDeltas(rawChanges, pack.manifest.state.framework) : rawChanges;
+      const persistConflicts = (list: PageDelta[]) => {
+        const persisted = kind === 'page.keep'
+          ? list.filter(change => !(!change.system && !change.scope && change.path[0] === 'storage'))
+          : list;
+        story.db.setPref('page:conflict:' + opId, persisted.length ? { ...write, kind, changes: persisted } : undefined);
+      };
       const conflict = (conflicts: PageDelta[]): PageWriteResult => {
-        story.db.setPref('page:conflict:' + opId, { ...write, kind, changes: conflicts });
+        persistConflicts(conflicts);
         return { rev: story.db.meta().rev, changed: 0, conflicts, refresh: true };
       };
       // Older clients only identify the version of the displayed tree. They may
@@ -1272,7 +1306,7 @@ export class ParadiseEngine {
         const receipt: PageWriteResult = { changed: result.changes.length + direct, rev: story.db.meta().rev + 1,
           ...(conflicts.length ? { conflicts, refresh: true } : {}) };
         finishOp(story, op, receipt, 'done', staged ? undefined : head);
-        story.db.setPref('page:conflict:' + opId, conflicts.length ? { ...write, kind, changes: conflicts } : undefined);
+        persistConflicts(conflicts);
         if (!staged) this.mergeGlobals(globals, result.globals);
         return receipt;
       });
