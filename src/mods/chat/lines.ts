@@ -89,9 +89,9 @@ interface Head { who: string; to: string; room: string; ref: number; rest: strin
 function readHead(text: string): Head {
   let rest = text.trim();
   const take = (find: RegExp): string => { const match = find.exec(rest); if (!match) return ''; rest = `${rest.slice(0, match.index)} ${rest.slice(match.index + match[0].length)}`.trim(); return match[1]!.trim(); };
-  const ref = Number(take(/[#＃]\s*(\d+)/) || 0);
+  const ref = Number(take(/(?:\s*(?:回复?|引用))?\s*[#＃]\s*(\d+)/) || 0);
   const room = spoken(take(/[@＠]\s*(.+)$/));
-  const to = spoken(take(/\s*(?:→|->|=>|⇒|➜)\s*(.+)$/) || take(/\s+(?:回复?|对|给|发给)\s*(.+)$/));
+  const to = spoken(take(/\s*(?:→|->|=>|⇒|➜)\s*(.+)$/) || take(/\s+(?:回复?|对|给|发给)\s*(.+)$/)).replace(/\s+(?:回复?|引用)$/, '').trim();
   rest = spoken(rest.replace(/\s+(?:回复?|引用)$/, '').trim());
   return { who: rest, to, room, ref, rest };
 }
@@ -114,6 +114,15 @@ const VERBS: readonly [string, Make][] = [
   ['撤回|撤回消息', ({ who, ref }) => (ref ? { kind: 'recall', who, ref } : null)], ['已读|读了|看了', ({ who, room, ref }) => (who ? { kind: 'read', who, room, ref } : null)],
   ['稍后|晚点回|稍后回|忙', ({ who, room }, segments) => (who ? { kind: 'later', who, room, body: { why: segments.map(spoken).join('，') } } : null)],
   ['拍一拍|拍|戳一戳|戳', ({ who, to, room }) => (who ? { kind: 'pat', who, room, body: { to } } : null)],
+  ['一起听|共听', ({ who, room }, segments) => {
+    if (!who || !segments.length) return null;
+    const action = spoken(segments[0] ?? '');
+    const note = segments.slice(1).map(spoken).filter(Boolean).join('，');
+    if (/^(?:同意|接受|加入|一起|好|行|来)$/.test(action)) return { kind: 'listen', who, room, body: { act: 'accept', ...(note ? { text: note } : {}) } };
+    if (/^(?:拒绝|婉拒|不了|没空|不方便|改天)$/.test(action)) return { kind: 'listen', who, room, body: { act: 'decline', ...(note ? { text: note } : {}) } };
+    if (/^(?:结束|退出|断开|关闭|不听了)$/.test(action)) return { kind: 'listen', who, room, body: { act: 'end', ...(note ? { text: note } : {}) } };
+    return null;
+  }],
   ['群|建群|新群|拉群|创建群', ({ rest, room }, segments) => {
     const owner = field(segments, /^群主\s*[:：]?\s*(.+)$/); const notice = field(owner.rest, /^(?:群?公告)\s*[:：]?\s*(.+)$/); const without = field(notice.rest, /^(?:不含|不包括|没有|避开)\s*(.+)$/); const members = without.rest.flatMap((item) => namesIn(item.replace(/^成员\s*[:：]?\s*/, '')));
     return (rest || room) && members.length ? { kind: 'group', who: owner.value ?? '', body: { name: rest || room, members, ...(owner.value ? { owner: owner.value } : {}), ...(notice.value ? { notice: notice.value } : {}), ...(without.value ? { without: namesIn(without.value) } : {}) } } : null;

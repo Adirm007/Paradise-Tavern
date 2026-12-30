@@ -6,7 +6,7 @@ import { cloud } from './cloud';
 import { LifeLedger } from './life';
 import { wallets, transfer } from './wallet';
 import { Log } from './log';
-import { ME, nameOf, type Bodies, type Kind, type Room } from './world';
+import { ME, nameOf, type Bodies, type Kind, type Room, type Song } from './world';
 import { fail, keepPart, feed, social } from './social';
 
 type Local = { pin?: boolean; quiet?: boolean; draft?: string; read?: number; wallpaper?: string };
@@ -35,7 +35,10 @@ export function status(at: At) {
   const { log, phone, unread } = inbox(at);
   const card = adaptation(at);
   const coming = log.coming().find((row) => row.kind === 'say' && row.who !== ME && phone.rooms.get(row.room)?.mine);
-  return { app: phone.app || '通讯', unread, mark: log.mark() + ':' + at.story.db.pref('mods:rev') + ':' + card.mode, omitPanels: card.panels, mode: card.mode, typed: coming && coming.at - Date.now() < 6500 ? coming.room : '', staffed: at.staffed };
+  const listening = [...phone.rooms.values()]
+    .filter((r) => r.mine && r.listen && (r.listen.state === 'active' || (r.listen.state === 'invited' && r.listen.host === ME)) && r.listen.song.source)
+    .map((r) => ({ room: r.id, mode: r.listen!.song.source!, state: r.listen!.state, title: r.listen!.song.text, by: r.listen!.song.by }));
+  return { app: phone.app || '通讯', unread, mark: log.mark() + ':' + at.story.db.pref('mods:rev') + ':' + card.mode, omitPanels: card.panels, mode: card.mode, typed: coming && coming.at - Date.now() < 6500 ? coming.room : '', holding: at.holding, listening, staffed: at.staffed };
 }
 function snapshot(at: At) {
   const { phone, rooms, local, asks, news, log } = inbox(at);
@@ -90,18 +93,32 @@ export function panel(at: At, op: string, input: unknown) {
     return { ...gift, path: '' };
   }
   let ring = false, immediate = false;
+  const delaySec = Number(at.settings.delay ?? 8);
+  const delayMs = Math.round(Math.max(0, Math.min(60, Number.isFinite(delaySec) ? delaySec : 8)) * 1000);
   const clock = log.clock();
   const put = <K extends Kind>(kind: K, body: Bodies[K], who = ME, id = '', ref = 0, vis = '') => {
     if (!['label', 'block', 'part', 'profile', 'app'].includes(kind)) ring = true;
     return log.add({ kind, who, room: id, ref, body, vis, clock, src: 'player' }).id;
   };
+  const checkContact = (id: string) => {
+    if (id.startsWith('#')) active(id);
+    else {
+      const account = phone.people.get(id);
+      if (!account?.friend || account.blocked || account.gone) fail('对方不在可联系的好友里');
+    }
+  };
+  if (op === 'flush') {
+    if (at.holding) { at.ring(0); at.touch(); }
+    return null;
+  }
   const result = story.db.tx(() => {
     switch (op) {
       case 'adapt': changeMode(at, z.string().parse(input)); break;
       case 'import': return importHistory(at, input);
       case 'local': {
-        const { id, ...patch } = z.object({ id: room, pin: z.boolean().optional(), quiet: z.boolean().optional(), draft: z.string().optional(), wallpaper: z.string().optional(), read: z.number().optional() }).parse(input);
+        const { id, typing, ...patch } = z.object({ id: room, pin: z.boolean().optional(), quiet: z.boolean().optional(), draft: z.string().optional(), wallpaper: z.string().optional(), read: z.number().optional(), typing: z.boolean().optional() }).parse(input);
         local.rooms = { ...local.rooms, [id]: { ...(Object.hasOwn(local.rooms, id) ? local.rooms[id] : {}), ...patch } };
+        if (typing && delayMs > 0) at.hold(delayMs);
         save(); break;
       }
       case 'fav': {
@@ -158,12 +175,8 @@ export function panel(at: At, op: string, input: unknown) {
           const { id, song } = z.object({ id: room, song: z.unknown() }).parse(input);
           input = { id, parts: [song] };
         }
-        const { id, parts, quote } = z.object({ id: room, parts: z.array(z.unknown()).nonempty(), quote: number.optional() }).parse(input);
-        if (id.startsWith('#')) active(id);
-        else {
-          const account = phone.people.get(id);
-          if (!account?.friend || account.blocked || account.gone) fail('对方不在可联系的好友里');
-        }
+        const { id, parts, quote, immediate: fast } = z.object({ id: room, parts: z.array(z.unknown()).nonempty(), quote: number.optional(), immediate: z.boolean().optional() }).parse(input);
+        checkContact(id);
         if (quote && phone.lines.get(quote)?.room.id !== id) fail('只能引用同一会话的消息');
         let sent = 0;
         parts.forEach((value, i) => {
@@ -172,7 +185,39 @@ export function panel(at: At, op: string, input: unknown) {
           if (op === 'queue' && part.t !== 'song') fail('请选择音乐');
           sent = put('say', part, ME, id, i ? 0 : quote);
         });
+        if (fast) immediate = true;
         if (op === 'queue') return sent;
+        break;
+      }
+      case 'listen.invite': {
+        const { id, song } = z.object({ id: room, song: z.unknown() }).parse(input);
+        checkContact(id);
+        const part = keepPart(at, song);
+        if (part.t !== 'song') fail('请选择音乐或播客');
+        const sent = put('listen', { act: 'invite', song: part as Song }, ME, id);
+        return sent;
+      }
+      case 'listen.track': {
+        const { id, song } = z.object({ id: room, song: z.unknown() }).parse(input);
+        checkContact(id);
+        const target = phone.rooms.get(id);
+        if (!target?.listen || (target.listen.state !== 'active' && !(target.listen.state === 'invited' && target.listen.host === ME))) return null;
+        const part = keepPart(at, song);
+        if (part.t !== 'song') fail('请选择音乐或播客');
+        const nextSong = part as Song;
+        const cur = target.listen.song;
+        if (cur.text === nextSong.text && cur.by === nextSong.by && cur.source === nextSong.source && cur.episode === nextSong.episode && cur.file === nextSong.file && cur.url === nextSong.url) return null;
+        log.add({ kind: 'listen', who: ME, room: id, ref: target.listen.id, body: { act: 'track', song: nextSong }, vis: '', clock, src: 'player' });
+        ring = false;
+        break;
+      }
+      case 'listen.end': {
+        const { id } = z.object({ id: room }).parse(input);
+        checkContact(id);
+        const target = phone.rooms.get(id);
+        if (!target?.listen || (target.listen.state !== 'invited' && target.listen.state !== 'active')) return null;
+        log.add({ kind: 'listen', who: ME, room: id, ref: target.listen.id, body: { act: 'end' }, vis: '', clock, src: 'player' });
+        ring = false;
         break;
       }
       case 'pat': {
@@ -202,6 +247,6 @@ export function panel(at: At, op: string, input: unknown) {
     return null;
   });
   at.touch();
-  if (ring) at.ring(immediate ? 0 : 2500);
+  if (ring) at.ring(immediate ? 0 : delayMs);
   return result;
 }

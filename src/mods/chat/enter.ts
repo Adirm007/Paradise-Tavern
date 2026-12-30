@@ -131,6 +131,21 @@ export function enter(at: At, { drafts, unread }: Written, how: { by: By; pace: 
     read: ({ room, ref }, from) => { if (from === ME) return; const place = room ? group(room) : phone.rooms.get(from); const last = place?.lines.filter((line) => line.who !== from).at(-1); if (place && last && (place.read[from] ?? 0) < (ref || last.id)) put('read', from, {}, { room: place.id, ref: ref || last.id }); },
     later: ({ room, body }, from) => { if (from === ME || !from) return '没写是谁'; const place = room ? group(room) : phone.rooms.get(from); if (!place) return '没有这个对话'; put('later', from, { why: String(body.why ?? '') }, { room: place.id }); },
     pat: ({ room, body }, from) => { const to = body.to ? who(String(body.to)) : ME; const place = room ? group(room) : phone.rooms.get(from === ME ? to : from); if (!place) return '没有这个对话'; put('pat', from, { to }, { room: place.id }); },
+    listen: ({ room, body }, from) => {
+      if (!from) return '没写是谁';
+      const place = room ? group(room) : phone.rooms.get(from);
+      if (!place) return '没有这个对话';
+      const act = String(body.act ?? '') as Bodies['listen']['act'];
+      if (!['accept', 'decline', 'end'].includes(act)) return '一起听操作只能是同意、婉拒或结束';
+      if (!place.listen || (act !== 'end' && place.listen.state !== 'invited' && !(act === 'accept' && place.group && place.listen.state === 'active'))) {
+        return '当前没有等待回应的一起听邀请';
+      }
+      if (from !== ME && !place.group && !place.id.includes('&')) {
+        const last = place.lines.filter((line) => line.who === ME).at(-1);
+        if (last && (place.read[from] ?? 0) < last.id) put('read', from, {}, { room: place.id, ref: last.id });
+      }
+      put('listen', from, { act, ...(body.text ? { text: String(body.text) } : {}) }, { room: place.id });
+    },
     group: ({ body }, from) => {
       const name = nameOf(String(body.name));
       if (!name) return '群没有名字';

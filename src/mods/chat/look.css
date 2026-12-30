@@ -13,6 +13,7 @@
 }
 .pt-chat-settings { display: grid; gap: 15px; min-width: 0; }
 .pt-chat-settings select { color: var(--pt-ink); background: var(--pt-bg); border: var(--hair); padding: 7px 12px; border-radius: 8px; max-width: 100%; }
+.pt-chat-models { display: grid; gap: 14px; padding: 12px 14px; border-radius: 12px; border: var(--hair); background: var(--pt-surface-2); }
 .pt-chat-adv-body { display: grid; gap: 10px; padding-top: 10px; }
 .pt-chat-adv-body label { display: grid; gap: 5px; font-size: 13px; color: var(--pt-ink-2); }
 .pt-chat-adv-body input { color: var(--pt-ink); background: var(--pt-bg); border: var(--hair); padding: 7px 10px; border-radius: 8px; max-width: 100%; }
@@ -198,14 +199,15 @@
 .pt-chat-sort button[aria-current="true"] { color: var(--pt-chat-blue); font-weight: 650; }
 .pt-chat-app .pt-chat-sort select { width: auto; padding: 5px; border: 0; margin-left: auto; font-size: 13px; }
 
-.pt-chat-music, .pt-chat-song { display: flex; align-items: center; gap: 9px; text-align: left; }
-.pt-chat-song > svg { flex: none; }
+.pt-chat-music, .pt-chat-song, .pt-chat-invite { display: flex; align-items: center; gap: 9px; text-align: left; }
+.pt-chat-invite small { color: inherit; opacity: .82; }
+.pt-chat-song > svg, .pt-chat-invite > svg { flex: none; }
 .pt-chat-kind { display: flex; gap: 3px; padding: 3px; border-radius: 11px; background: var(--pt-chat-bg); }
 .pt-chat-kind button { flex: 1; padding: 6px; text-align: center; border-radius: 8px; color: var(--pt-chat-muted); }
 .pt-chat-kind button[aria-pressed="true"] { color: var(--pt-chat-blue); background: var(--pt-chat-surface); font-weight: 600; box-shadow: 0 1px 4px #17284816; }
 .pt-chat-music { padding: 9px 12px; background: var(--pt-chat-surface); border-bottom: 1px solid var(--pt-chat-line); gap: 5px; }
 .pt-chat-music .pt-chat-song { flex: 1; color: var(--pt-chat-blue); }
-.pt-chat-music .pt-chat-song span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pt-chat-music .pt-chat-song :is(span, small) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pt-chat-player { width: 100%; }
 .pt-chat-player audio { width: 100%; display: block; height: 34px; }
 .pt-chat-music .pt-chat-player { width: 49%; max-width: 440px; }

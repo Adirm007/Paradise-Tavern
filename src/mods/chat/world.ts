@@ -22,6 +22,8 @@ export type Part =
   | { t: 'person'; text: string }
   /** source marks a desktop player record. Local, linked and card audio can be episodes too. */
   | { t: 'song'; text: string; by: string; source?: 'music' | 'podcast'; episode?: true; url?: string; file?: number }
+  /** An invitation to start a continuous listen-together session in this chat. */
+  | { t: 'listen'; text: string; by: string; source?: 'music' | 'podcast'; episode?: true; url?: string; file?: number }
   | { t: 'poll'; text: string; options: string[] }
   /** From an account many people follow: a headline and what is under it. */
   | { t: 'article'; text: string; body: string }
@@ -31,7 +33,10 @@ export type Part =
   | { t: 'call'; text: string; way: 'voice' | 'video'; secs: number; end: 'done' | 'missed' | 'declined' };
 export type PartKind = Part['t'];
 export type Song = Extract<Part, { t: 'song' }>;
-export const isPodcast = (song: Song) => song.source === 'podcast' || !!song.episode;
+export type ListenPart = Extract<Part, { t: 'listen' }>;
+export const isPodcast = (song: Pick<Song, 'source' | 'episode'>) => song.source === 'podcast' || !!song.episode;
+export const songLabel = (song: Pick<Song, 'text' | 'by' | 'source' | 'episode'>) =>
+  (isPodcast(song) ? '播客 · ' : '') + song.text + (song.by ? ' · ' + song.by : '');
 
 /** Everything that can happen, and what a row of that kind says besides who, where and about which other row. */
 export interface Bodies {
@@ -57,6 +62,8 @@ export interface Bodies {
   later: { why: string };
   pat: { to: string };
   vote: { picks: number[] }; take: { back?: boolean };
+  /** Continuous listen-together lifecycle: invite, accept/decline, silent track update, end. */
+  listen: { act: 'invite' | 'accept' | 'decline' | 'track' | 'end'; song?: Song; text?: string };
   moment: { text: string; parts: Part[] };
   thread: { text: string; parts: Part[]; title: string; /** Shown instead of the name; who it really is stays between the story and its writer. */ alias?: string };
   comment: { text: string; to?: number; alias?: string; sticker?: string };
@@ -83,9 +90,20 @@ export interface Account {
   /** They took the player off their own list, or will not hear from the player. */ gone: boolean;
 }
 export interface Ask { id: number; who: string; to: string; text: string; how: string; clock: string; born: number; state: 'open' | 'done' | 'declined' }
+/** Continuous listen-together session in one chat room. Track switches update `song` & `history` silently without posting new bubbles. */
+export interface ListenSession {
+  id: number;
+  state: 'invited' | 'active' | 'declined' | 'ended';
+  host: string;
+  joined: string[];
+  song: Song;
+  history: string[];
+  note: string;
+  at: number;
+}
 /** One thing in a room: a bubble, or a line in the middle that says what happened. */
-export interface Line { id: number; kind: 'say' | 'pat' | 'join' | 'leave' | 'room' | 'group'; who: string; part: Part | null; note: string; quote: number; clock: string; at: number; born: number; depth: number; src: Source; recalled: boolean; votes: Record<string, number[]>; taken: { who: string; back: boolean }[] }
-export interface Room { /** A name for a chat with that person, `#12` for a group, `甲&乙` for two others among themselves. */ id: string; group: boolean; name: string; notice: string; owner: string; members: string[]; nicks: Record<string, string>; /** The player is in it. */ mine: boolean; lines: Line[]; read: Record<string, number>; owed: { who: string; why: string; id: number; born: number }[] }
+export interface Line { id: number; kind: 'say' | 'pat' | 'join' | 'leave' | 'room' | 'group' | 'listen'; who: string; part: Part | null; note: string; quote: number; clock: string; at: number; born: number; depth: number; src: Source; recalled: boolean; votes: Record<string, number[]>; taken: { who: string; back: boolean }[] }
+export interface Room { /** A name for a chat with that person, `#12` for a group, `甲&乙` for two others among themselves. */ id: string; group: boolean; name: string; notice: string; owner: string; members: string[]; nicks: Record<string, string>; /** The player is in it. */ mine: boolean; lines: Line[]; read: Record<string, number>; owed: { who: string; why: string; id: number; born: number }[]; listen: ListenSession | null }
 export interface Comment { id: number; who: string; alias: string; text: string; sticker: string; to: number; clock: string; at: number; born: number; likes: string[]; src: Source }
 export interface Post { id: number; kind: 'moment' | 'thread'; who: string; alias: string; board: string; title: string; text: string; parts: Part[]; vis: string; clock: string; at: number; born: number; depth: number; src: Source; likes: string[]; comments: Comment[]; removed: boolean }
 export interface World {
@@ -160,7 +178,7 @@ export class Phone implements World {
     if (known || !id) return known ?? null;
     const others = id.includes('&') ? id.split('&') : [id];
     for (const name of others) this.person(name);
-    const room: Room = { id, group: false, name: id, notice: '', owner: '', members: others.length > 1 ? others : [ME, id], nicks: {}, mine: others.length < 2, lines: [], read: {}, owed: [] };
+    const room: Room = { id, group: false, name: id, notice: '', owner: '', members: others.length > 1 ? others : [ME, id], nicks: {}, mine: others.length < 2, lines: [], read: {}, owed: [], listen: null };
     this.rooms.set(id, room);
     return room;
   }
@@ -189,7 +207,7 @@ export class Phone implements World {
       case 'group': {
         const members = [...new Set([who, ...entry.body.members.map(named)])].filter(Boolean);
         for (const name of members) if (name !== ME) this.person(name);
-        const room: Room = { id: `#${entry.id}`, group: true, name: entry.body.name, notice: entry.body.notice ?? '', owner: named(entry.body.owner ?? '') || who, members, nicks: {}, mine: members.includes(ME), lines: [], read: {}, owed: [] };
+        const room: Room = { id: `#${entry.id}`, group: true, name: entry.body.name, notice: entry.body.notice ?? '', owner: named(entry.body.owner ?? '') || who, members, nicks: {}, mine: members.includes(ME), lines: [], read: {}, owed: [], listen: null };
         this.rooms.set(room.id, room);
         this.line(room, entry, 'group', null, who ? `${you(who)}建立了群聊` : '群聊已建立');
         break;
@@ -228,6 +246,44 @@ export class Phone implements World {
       case 'later': { const room = this.room(entry.room); if (room) room.owed = [...room.owed.filter((item) => item.who !== who), { who, why: entry.body.why, id: entry.id, born: entry.born }]; break; }
       case 'vote': { const found = this.lines.get(entry.ref); if (found?.line.part?.t === 'poll') found.line.votes[who] = entry.body.picks; break; }
       case 'take': { const found = this.lines.get(entry.ref); if (found?.line.part?.t === 'money' && !found.line.taken.some((item) => item.who === who)) found.line.taken.push({ who, back: Boolean(entry.body.back) }); break; }
+      case 'listen': {
+        const room = this.room(entry.room);
+        if (!room) break;
+        const { act, song, text } = entry.body;
+        if (act === 'invite' && song) {
+          const invitePart: ListenPart = { ...song, t: 'listen' };
+          room.listen = { id: entry.id, state: 'invited', host: who, joined: who ? [who] : [], song, history: [songLabel(song)], note: '', at: entry.at };
+          this.line(room, entry, 'say', invitePart);
+        } else if (act === 'accept' && room.listen && (room.listen.state === 'invited' || room.listen.state === 'active')) {
+          const wasInvited = room.listen.state === 'invited';
+          if (who && !room.listen.joined.includes(who)) room.listen.joined.push(who);
+          room.listen.state = 'active';
+          room.listen.at = entry.at;
+          if (wasInvited) this.line(room, entry, 'listen', null, `${you(who)}接受了邀请，正在一起听`);
+          else if (room.group) this.line(room, entry, 'listen', null, `${you(who)}加入了一起听`);
+        } else if (act === 'decline' && room.listen && room.listen.state === 'invited') {
+          room.listen.state = 'declined';
+          room.listen.note = text ?? '';
+          room.listen.at = entry.at;
+          this.line(room, entry, 'listen', null, `${you(who)}婉拒了一起听${text ? `：${text}` : ''}`);
+        } else if (act === 'track' && song && room.listen && (room.listen.state === 'active' || room.listen.state === 'invited')) {
+          // Silent update: never adds a chat bubble or system notice when switching songs.
+          room.listen.song = song;
+          room.listen.at = entry.at;
+          const label = songLabel(song);
+          if (label && room.listen.history.at(-1) !== label) {
+            room.listen.history = [...room.listen.history.filter((h) => h !== label), label].slice(-12);
+          }
+        } else if (act === 'end' && room.listen && (room.listen.state === 'invited' || room.listen.state === 'active')) {
+          const wasInvited = room.listen.state === 'invited';
+          const count = room.listen.history.length;
+          room.listen.state = 'ended';
+          room.listen.note = text ?? '';
+          room.listen.at = entry.at;
+          this.line(room, entry, 'listen', null, wasInvited ? `${you(who)}取消了一起听邀请` : `${you(who)}结束了一起听${count > 1 ? `（共听了 ${count} 首）` : ''}`);
+        }
+        break;
+      }
       case 'moment': case 'thread': {
         const thread = entry.kind === 'thread' ? entry.body as Bodies['thread'] : null;
         if (who && who !== ME && !thread?.alias) this.person(who);
@@ -291,12 +347,12 @@ export function readPart(value: unknown): Part | null {
     case 'link': { const url = web(value.url); return url || (text && !words(value.url)) ? { t: 'link', text: text, url } : null; }
     case 'place': case 'person': return text ? { t: value.t, text: text } : null;
     case 'money': { const sum = words(value.sum); return sum ? { t: 'money', sum, text: text, way: value.way === 'transfer' ? 'transfer' : 'packet' } : null; }
-    case 'song': {
+    case 'song': case 'listen': {
       if (!text) return null;
-      const song = { t: 'song' as const, text, by: words(value.by) };
-      if (value.source === 'music' || value.source === 'podcast') return { ...song, source: value.source };
+      const base = { t: value.t as 'song' | 'listen', text, by: words(value.by) };
+      if (value.source === 'music' || value.source === 'podcast') return { ...base, source: value.source };
       const url = web(value.url);
-      return { ...song, ...(value.episode === true ? { episode: true } : {}), ...(url ? { url } : {}), ...file(value.file) };
+      return { ...base, ...(value.episode === true ? { episode: true } : {}), ...(url ? { url } : {}), ...file(value.file) };
     }
     case 'poll': { const options = [...new Set((Array.isArray(value.options) ? value.options : []).map((item) => words(item)).filter(Boolean))]; return text && options.length > 1 ? { t: 'poll', text: text, options } : null; }
     case 'article': return text ? { t: 'article', text: text, body: words(value.body) } : null;
@@ -317,6 +373,7 @@ export function gist(part: Part | null): string {
     case 'file': return `[文件] ${part.text}`; case 'voice': return `[语音] ${part.text}`; case 'link': return `[链接] ${part.text || part.url}`; case 'place': return `[位置] ${part.text}`; case 'person': return `[名片] ${part.text}`;
     case 'money': return part.way === 'packet' ? `[红包] ${part.text || '恭喜发财'}` : `[转账] ${part.sum}`;
     case 'song': return (isPodcast(part) ? '[播客] ' : '[音乐] ') + part.text + (part.by ? ' · ' + part.by : '');
+    case 'listen': return '[一起听邀请] ' + songLabel(part);
     case 'poll': return `[投票] ${part.text}`; case 'article': return part.text; case 'share': return `[分享] ${part.text}`; case 'bundle': return `[聊天记录] ${part.text}`;
     case 'call': return part.way === 'video' ? '[视频通话]' : '[语音通话]';
   }

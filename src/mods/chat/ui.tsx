@@ -1,10 +1,12 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ModSettings, StoryModView } from '../../shared/mods';
 import { TIERS } from '../../shared/courier';
 import { desk, useDesk } from '../../ui/store/desk';
 import { AideLine } from '../../ui/parts/Aide';
 import { Area, Button, Switch, useAsync } from '../../ui/parts/basic';
 import { Icon, type IconName } from '../../ui/parts/Icon';
+import { ModelPicker } from '../../ui/parts/Writer';
+import type { CloudState } from './cloud';
 import type { Snapshot, status } from './panel';
 import { Action, Badge, Content, Context, Face, Group, Row, Sheet, Tool, act, call, error, usePhone, type ChatRoom } from './parts';
 import { Add, Contacts, Profile } from './contacts';
@@ -15,18 +17,32 @@ import { ME, gist } from './world';
 
 type Status = ReturnType<typeof status>;
 export const badge = (here: StoryModView) => (here.view as Status | undefined)?.unread ?? 0;
+const DELAYS = [
+  [0, '立即回复（不等待）'], [3, '3 秒'], [6, '6 秒'], [8, '8 秒（推荐）'], [12, '12 秒'], [15, '15 秒'], [20, '20 秒'],
+] as const;
+
 export function ChatSettings({ settings, set }: { settings: ModSettings; set(value: ModSettings): void }) {
+  const courier = useDesk((s) => Boolean(s.library?.courier));
   const [rules, change] = useState(String(settings.rules ?? ''));
   const [affinityPath, setPath] = useState(String(settings.affinityPath ?? ''));
   const [affinityCap, setCap] = useState(String(Number(settings.affinityCap ?? 0) || ''));
   const parsedCap = Math.max(0, Math.floor(Number(affinityCap) || 0));
   const savedCap = Math.max(0, Math.floor(Number(settings.affinityCap ?? 0) || 0));
+  const delay = Number(settings.delay ?? 8);
+  const delayList = DELAYS.some(([v]) => v === delay) ? DELAYS : [...DELAYS, [delay, `${delay} 秒`] as const];
   return <div className="pt-chat-settings">
     <div className="pt-row">
       <label>幕间活动　<select value={String(settings.life)} onChange={(e) => set({ life: e.target.value })}><option value="quiet">安静 · 仅回应</option><option value="normal">日常</option><option value="busy">热闹</option></select></label>
-      <label>私聊模型　<select value={String(settings.model)} onChange={(e) => set({ model: e.target.value })}>{TIERS.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}</select></label>
-      <label>世界/群聊模型　<select value={String(settings.worldModel ?? '')} onChange={(e) => set({ worldModel: e.target.value })}><option value="">跟随私聊模型</option>{TIERS.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}</select></label>
+      <label>连发合并等待　<select value={String(delay)} onChange={(e) => set({ delay: Number(e.target.value) })}>{delayList.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></label>
     </div>
+    <small className="pt-dim">发完消息后等待几秒再交给对方回复，期间继续打字会自动顺延，方便连发多句一次收到。</small>
+    {courier ? <div className="pt-chat-models">
+      <ModelPicker label="私聊模型" model={String(settings.model ?? '')} blank="跟随主笔模型" onChange={(model) => set({ model })} />
+      <ModelPicker label="世界 / 群聊模型" model={String(settings.worldModel ?? '')} blank="跟随私聊模型" onChange={(worldModel) => set({ worldModel })} />
+    </div> : <div className="pt-row">
+      <label>私聊模型　<select value={String(settings.model ?? '')} onChange={(e) => set({ model: e.target.value })}><option value="">跟随主笔模型</option>{TIERS.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}</select></label>
+      <label>世界/群聊模型　<select value={String(settings.worldModel ?? '')} onChange={(e) => set({ worldModel: e.target.value })}><option value="">跟随私聊模型</option>{TIERS.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}</select></label>
+    </div>}
     <Switch label="允许通讯更新故事状态（转账与好感联动）" on={!!settings.state} onChange={(state) => set({ state })}/>
     {!!settings.state && <div className="pt-row">
       <label>好感联动　<select value={String(settings.affinity ?? 'smart')} onChange={(e) => set({ affinity: e.target.value })}>
@@ -46,6 +62,43 @@ export function ChatSettings({ settings, set }: { settings: ModSettings; set(val
     <Skins settings={settings} set={set}/>
     <details><summary>自定义通讯规则（优先于内置活人准则）</summary><Area value={rules} onChange={change}/><Button disabled={rules === settings.rules} onClick={() => set({ rules })}>保存</Button></details>
   </div>;
+}
+
+/** Keeps active NetEase Cloud Music listen-together sessions silently synced even while switching rooms or closing the drawer. */
+export function ChatWatch() {
+  const storyId = useDesk((s) => s.story?.id ?? '');
+  const state = useDesk((s) => s.story?.mods?.chat?.view as Status | undefined);
+  const sessions = state?.listening ?? [];
+  const key = JSON.stringify(sessions.map((s) => [s.room, s.mode, s.title, s.by]));
+  const busy = useRef(false);
+  useEffect(() => {
+    if (!storyId || !sessions.length) return;
+    let alive = true;
+    const syncTrack = async () => {
+      if (!alive || busy.current || document.hidden || desk.get().story?.id !== storyId) return;
+      busy.current = true;
+      try {
+        const v = await call<CloudState>('cloud', 'current');
+        if (!alive || !v?.session || v.state !== 'Playing' || !v.title.trim()) return;
+        const title = v.title.trim();
+        let changed = false;
+        for (const item of sessions) {
+          const by = v.artist || (item.mode === 'podcast' ? v.album : '') || '';
+          if (item.title === title && item.by === by) continue;
+          await call('listen.track', { id: item.room, song: { t: 'song', text: title, by, source: item.mode } });
+          changed = true;
+        }
+        if (changed) void desk.sync();
+      } catch {
+        // Desktop player may be closed temporarily; never interrupt reading or chat.
+      } finally {
+        busy.current = false;
+      }
+    };
+    const timer = window.setInterval(() => void syncTrack(), 3500);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [storyId, key]);
+  return null;
 }
 
 function Preferences() {
@@ -123,11 +176,11 @@ export function ChatDrawer() {
   const go = (t: string) => { change(t); choose(''); search(''); close(); };
   const open = (s: string) => { change('消息'); choose(s); close(); };
   const profile = (who: string) => sheet(<Profile key={who} who={who}/>);
-  const room: ChatRoom | undefined = data.rooms.find((r) => r.id === id) ?? (id && person(id)?.friend ? { id, name: id, group: false, members: [ME, id], owner: '', mine: true, notice: '', size: 0, nicks: {}, read: {}, flags: {}, songs: [], unread: 0, owed: [], last: undefined } : undefined);
+  const room: ChatRoom | undefined = data.rooms.find((r) => r.id === id) ?? (id && person(id)?.friend ? { id, name: id, group: false, members: [ME, id], owner: '', mine: true, notice: '', size: 0, nicks: {}, read: {}, flags: {}, songs: [], unread: 0, owed: [], listen: null, last: undefined } : undefined);
   const wide = tab === '消息' || tab === '通讯录';
   const requests = data.asks.filter((a) => a.to === ME && a.state === 'open').length;
   const byTab: Record<string, number> = { '消息': data.rooms.reduce((n, r) => n + (r.flags.quiet ? 0 : r.unread), 0), '通讯录': requests, '朋友圈': data.updates };
-  return <Context.Provider value={{ data, user: story.user, name, open, profile, sheet, close, go, typing: state.typed }}>
+  return <Context.Provider value={{ data, user: story.user, name, open, profile, sheet, close, go, typing: state.typed, holding: Boolean(state.holding) }}>
     <div className={`pt-chat-app pt-chat-colors${full ? ' is-full' : ''}`}>
       <SkinStyle settings={mod.settings}/>
       <div className="pt-chat-shell" data-room={!!room} data-split={wide}>

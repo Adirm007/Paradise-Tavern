@@ -8,12 +8,12 @@ import { desk } from '../../ui/store/desk';
 import type { Snapshot } from './panel';
 import { Avatar } from './avatar';
 import { Solo } from './music';
-import { ME, gist, type Line, type Part } from './world';
+import { ME, gist, isPodcast, type Line, type ListenSession, type Part } from './world';
 
 export type ChatRoom = Snapshot['rooms'][number];
 export interface Screen {
   data: Snapshot; user: string; name(who: string): string; open(who: string): void; profile(who: string): void;
-  sheet(node: ReactNode): void; close(): void; go(tab: string): void; typing: string;
+  sheet(node: ReactNode): void; close(): void; go(tab: string): void; typing: string; holding: boolean;
 }
 export const Context = createContext<Screen>(null!);
 export const usePhone = () => useContext(Context);
@@ -58,7 +58,7 @@ export function FilePart({ id }: { id: number }) {
   const { value, problem } = useAsync(() => call<Gift>('file', id), [id]);
   return value ? <GiftView gift={value}/> : <small>{problem || '读取附件…'}</small>;
 }
-export function Content({ part, line, who }: { part: Part; line?: Line; who?: string }) {
+export function Content({ part, line, who, listen }: { part: Part; line?: Line; who?: string; listen?: ListenSession | null }) {
   const { profile } = usePhone();
   const [more, setMore] = useState(false);
   if (part.t === 'text') return <>{part.text.split(/(https?:\/\/[^\s，。！？]+)/).map((piece, i) => /^https?:\/\//.test(piece) ? <button className="pt-chat-url" key={i} onClick={() => void desk.openLink(piece)}>{piece}</button> : piece)}</>;
@@ -67,6 +67,14 @@ export function Content({ part, line, who }: { part: Part; line?: Line; who?: st
   if (part.t === 'sticker') return <ArtImage text={part.text} src={part.src} who={who} sticker/>;
   if (part.t === 'picture' && !part.file) return <button onClick={(event) => { const img = event.currentTarget.querySelector('img'); if (img) desk.set({ lens: { title: part.text, url: img.src } }); }}><ArtImage text={part.text} who={who} src={/^https?:\/\//.test(part.text) ? part.text : undefined}/></button>;
   if (part.t === 'song') return <Solo song={part}/>;
+  if (part.t === 'listen') {
+    const active = listen && line && listen.id === line.id ? listen : null;
+    const stateText = active ? ({ invited: '等待对方同意…', active: '正在一起听', declined: '已婉拒', ended: '已结束' })[active.state] : '一起听邀请';
+    return <div className="pt-chat-invite">
+      <Icon name={isPodcast(part) ? 'sound' : 'music'} size={20}/>
+      <span><b>一起听邀请 · {part.text}</b><small>{[part.by, stateText].filter(Boolean).join(' · ')}</small></span>
+    </div>;
+  }
   if (part.t === 'call') return <button className="pt-chat-voice" onClick={() => setMore(!more)}><Icon name="call"/>{gist(part)} {part.end === 'missed' ? '未接听' : part.end === 'declined' ? '已拒绝' : part.secs + ' 秒'}{more && <span>{part.text}</span>}</button>;
   if (part.t === 'place') return <span><Icon name="city" size={15}/> {part.text}</span>;
   if ('file' in part && part.file) return <FilePart id={part.file}/>;

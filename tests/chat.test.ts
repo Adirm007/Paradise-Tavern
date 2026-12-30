@@ -35,6 +35,7 @@ test('一行一件事：说话、带东西、在哪个群、几点，怎么写�
   assert.deepEqual(short('- **消息** 阿棠：路上堵车'), ['say 阿棠 {"t":"text","text":"路上堵车"}']);
   assert.deepEqual(short('消息｜阿棠｜在吗'), ['say 阿棠 {"t":"text","text":"在吗"}']);
   assert.deepEqual(short('消息 阿棠 回 #12 ｜ 真的？'), ['say 阿棠 #12 {"t":"text","text":"真的？"}']);
+  assert.deepEqual(short('消息 乌特迦 → 贝伦 回 #190 ｜ 啥玩意'), ['say 乌特迦 @→贝伦 #190 {"t":"text","text":"啥玩意"}']);
   assert.deepEqual(short('消息 阿棠 ｜ 引用 #12 ｜ 真的？ ｜ 骗人'), ['say 阿棠 #12 {"t":"text","text":"真的？"}', 'say 阿棠 +0 {"t":"text","text":"骗人"}']);
   assert.deepEqual(short('消息 阿棠 ｜ 图 海边.png ｜ 语音 12秒 我到啦 ｜ 位置 旧码头三号仓 ｜ 红包 20 元 恭喜 ｜ 转账 350 房租 ｜ 红包 20灵石 ｜ 名片 老周 ｜ 歌 《潮水》 - 夜航船 ｜ 链接 https://example.org/a 看这个 ｜ https://example.org/b ｜ 投票 周末去哪：海边/山上'), [
     'say 阿棠 {"t":"picture","text":"海边.png"}', 'say 阿棠 +0 {"t":"voice","text":"我到啦","secs":12}', 'say 阿棠 +0 {"t":"place","text":"旧码头三号仓"}', 'say 阿棠 +0 {"t":"money","sum":"20 元","text":"恭喜","way":"packet"}', 'say 阿棠 +0 {"t":"money","sum":"350","text":"房租","way":"transfer"}', 'say 阿棠 +0 {"t":"money","sum":"20 灵石","text":"","way":"packet"}',
@@ -56,6 +57,7 @@ test('加好友、群、动态、评论、赞、帖子各有各的写法', () =>
   assert.deepEqual(short('帖子 本地生活 ｜ 匿名 小满 ｜ 标题 求推荐修表的 ｜ 老人的表停了\n回帖 海盐 ｜ 北门有一家\n回帖 匿名 ｜ 同求'), ['thread 小满 @本地生活 {"title":"求推荐修表的","text":"老人的表停了","parts":[],"alias":"匿名"}', 'comment 海盐 {"text":"北门有一家"}', 'comment  {"text":"同求","alias":"匿名"}']);
   assert.deepEqual(short('资料 阿棠 ｜ 网名 海盐 ｜ 签名 慢慢来 ｜ 状态 忙\n推送 滨城晚报 ｜ 码头明起封闭 ｜ 工期三个月'), ['profile 阿棠 {"nick":"海盐","sign":"慢慢来","status":"忙"}', 'say 滨城晚报 {"t":"article","text":"码头明起封闭","body":"工期三个月"}']);
   assert.deepEqual(short('已读 阿棠\n稍后 阿棠 ｜ 在开会\n撤回 阿棠 #12\n撤下 #30\n拍一拍 阿棠 → 林越 @ 公寓群'), ['read 阿棠', 'later 阿棠 {"why":"在开会"}', 'recall 阿棠 #12', 'withdraw  #30', 'pat 阿棠 @公寓群 {"to":"林越"}']);
+  assert.deepEqual(short('一起听 阿棠 ｜ 同意\n一起听 妮妙 ｜ 婉拒 ｜ 正在值班\n一起听 阿棠 ｜ 结束'), ['listen 阿棠 {"act":"accept"}', 'listen 妮妙 {"act":"decline","text":"正在值班"}', 'listen 阿棠 {"act":"end"}']);
   assert.deepEqual(short('近况 阿棠 ｜ 在做 整理书架 ｜ 小事 惦记巷口限量布丁 ｜ 心情 有点困 ｜ 避重复 带伞、诗集'), ['life 阿棠 {"doing":"整理书架","mood":"有点困","threads":["惦记巷口限量布丁"],"cooldowns":["带伞","诗集"]}']);
   assert.deepEqual(short('心意 阿棠 ｜ 微暖 ｜ 顺嘴接住吐槽\n心意 阿棠 ｜ 动容 +3 ｜ 深夜坦诚聊开\n心意 阿棠 ｜ 心动 +5 ｜ 线上告白成功\n心意 阿棠 ｜ 裂痕 -4 ｜ 踩碎底线\n心意 阿棠 ｜ 无变化'), [
     'affinity 阿棠 {"mode":"pulse","units":1,"reason":"顺嘴接住吐槽"}',

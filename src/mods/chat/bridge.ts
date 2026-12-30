@@ -12,14 +12,14 @@ import { guideDoc } from './guide';
 import { LifeLedger } from './life';
 import { readLines } from './lines';
 import { Log } from './log';
-import { ME, Phone, canHear, canSee, canSeeLike, gist, scopeOf, type Entry, type Part } from './world';
+import { ME, Phone, canHear, canSee, canSeeLike, gist, scopeOf, songLabel, type Bodies, type Entry, type Part } from './world';
 
 // Wire format of readLines. User-authored rules are separate, optional and passed through verbatim.
 const baseFields = [
   '好友 姓名｜备注 名字', '申请 姓名｜内容', '通过 姓名', '拒绝 姓名', '资料 姓名｜网名 名字｜签名 内容｜状态 内容',
   '群 群名｜成员、成员｜群主 姓名｜公告 内容', '进群 姓名 @ 群名', '退群 姓名 @ 群名',
   '消息 姓名 [@ 群名 | → 接收人] [回 #编号]｜内容｜表情 名称｜图 名称｜文件 文件名｜链接 URL｜语音 秒数 内容｜歌 歌名',
-  '已读 姓名', '稍后 姓名｜原因', '撤回 姓名 #编号', '撤下 #编号',
+  '已读 姓名', '稍后 姓名｜原因', '撤回 姓名 #编号', '撤下 #编号', '一起听 姓名 [@ 群名]｜同意/婉拒/结束｜附言',
   '动态 姓名｜内容｜图 名称｜仅 名单', '评论 [#编号] 姓名 [回 姓名]｜内容', '赞 [#编号] 名单',
   '帖子 版块｜作者 姓名 或 匿名 姓名｜标题 标题｜正文', '回帖 姓名｜内容',
   '近况 姓名｜在做 内容｜小事 内容｜心情 内容｜避重复 话题1、话题2',
@@ -118,6 +118,15 @@ export function events(at: At, rows: Entry[], phone: Phone, viewer?: string): Do
     if (room) {
       vis = (room.group ? `群「${room.name}」 ` : '') + room.members.map(who).join('、');
       if (row.kind === 'say') value = line?.line.recalled ? '已撤回' : partText(row.body as Part);
+      if (row.kind === 'listen') {
+        const listen = row.body as Bodies['listen'];
+        if (listen.act === 'track') return [];
+        value = listen.act === 'invite' && listen.song
+          ? `[一起听邀请] ${songLabel(listen.song)}`
+          : listen.act === 'accept' ? '同意了一起听'
+          : listen.act === 'decline' ? `婉拒了一起听${listen.text ? `：${listen.text}` : ''}`
+          : '结束了一起听';
+      }
     }
     if (post) {
       if (post.removed && row.kind !== 'remove') return [];
@@ -214,6 +223,7 @@ function pending(log: Log) {
       continue;
     }
     if (row.src !== 'player' || privateKinds.has(row.kind) || row.kind === 'recall' || row.kind === 'remove') continue;
+    if (row.kind === 'listen' && (row.body as Bodies['listen']).act !== 'invite') continue;
     const target = (row.body as { to?: unknown }).to;
     const publicBoard = row.kind === 'thread' || phone.posts.get(row.ref)?.kind === 'thread' || phone.comments.get(row.ref)?.post.kind === 'thread';
     const audience = publicBoard ? new Set([PUBLIC]) : new Set([...then.people.keys(), row.who, typeof target === 'string' ? target : '']);
@@ -384,6 +394,15 @@ export function brief(at: At): Brief | null {
     }
     const aff = affinitySummary(at, perspective);
     if (aff) summary.好感现况 = aff;
+    const listening = [...phone.rooms.values()]
+      .filter((r) => (r.id === perspective || (r.group && r.members.includes(perspective))) && r.listen && (r.listen.state === 'invited' || r.listen.state === 'active'))
+      .map((r) => ({
+        会话: r.group ? `群「${r.name}」` : '私聊',
+        状态: r.listen!.state === 'invited' ? '待你同意' : '进行中',
+        当前曲目: songLabel(r.listen!.song),
+        ...(r.listen!.history.length > 1 ? { 最近切过: r.listen!.history.slice(-5) } : {}),
+      }));
+    if (listening.length) summary.一起听 = listening.length === 1 ? listening[0] : listening;
   }
 
   parts.push({ text: JSON.stringify(summary) });

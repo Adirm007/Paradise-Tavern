@@ -7,8 +7,8 @@ import { panel, status } from './panel';
 
 export const chat: Mod = {
   id: 'chat', title: '通讯', tables: TABLES,
-  line: '好友、群聊、朋友圈与同城论坛。内置活人通讯准则、独立生活线与跨卡好感联动，不推进正文。',
-  defaults: { life: 'normal', model: 'flash', worldModel: '', state: true, affinity: 'smart', affinityCap: 0, affinityPath: '', rules: '', skin: '', skins: [] },
+  line: '好友、群聊、朋友圈与同城论坛。支持独立精确模型选择、连发防抖合并、邀请制一起听、独立生活线与跨卡好感联动，不推进正文。',
+  defaults: { life: 'normal', model: '', worldModel: '', delay: 8, state: true, affinity: 'smart', affinityCap: 0, affinityPath: '', rules: '', skin: '', skins: [] },
   mute: (at) => new Set(adaptation(at).rules),
   docs: contract, scene, land, tool, recall: search, panel, view: status,
   stamp: (at) => new Log(at.story, at.head).tick(),

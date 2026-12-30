@@ -59,7 +59,7 @@ function PhoneCall({ room }: { room: ChatRoom }) {
     if (end && !history.length && !text.trim()) { close(); return; }
     wait(true);
     const parts = end ? [{ t: 'call', way: 'voice', secs, end: 'done', text: text.trim() || '通话结束' }] : [{ t: 'voice', text, secs: Math.ceil(text.length / 4) }];
-    if (await act('send', { id, parts })) { write(''); if (end) close(); }
+    if (await act('send', { id, parts, immediate: true })) { write(''); if (end) close(); }
     wait(false);
   };
   return <Sheet title="故事通话">
@@ -125,7 +125,7 @@ function Stickers({ send }: { send(part: Part): void }) {
 const summary = (l: Line) => l.recalled ? '消息已撤回' : l.note || gist(l.part);
 const positions = new Map<string, number>();
 export function Talk({ room, back }: { room: ChatRoom; back(): void }) {
-  const { data, name, profile, sheet, close, typing } = usePhone();
+  const { data, name, profile, sheet, close, typing, holding } = usePhone();
   const { id, flags, group, members } = room;
   const music = useMusic(room);
   const [draft, setDraft] = useState(flags.draft ?? ''), [quote, quoteLine] = useState<Line>();
@@ -133,7 +133,7 @@ export function Talk({ room, back }: { room: ChatRoom; back(): void }) {
   const [count, show] = useState(50), [selected, select] = useState<number[]>([]);
   const [menu, setMenu] = useState(0);
   const box = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null);
-  const anchor = useRef(0), press = useRef<number>(0);
+  const anchor = useRef(0), press = useRef<number>(0), heldAt = useRef(0);
   const key = desk.get().story!.id + ':' + id;
   const { value, problem } = useAsync(async () => room.size ? await call<{ lines: Line[]; more: boolean }>('lines', { id, count, query }) : { lines: [], more: false }, [id, count, query, data]);
   const lines = value?.lines ?? [];
@@ -147,7 +147,13 @@ export function Talk({ room, back }: { room: ChatRoom; back(): void }) {
     if (room.unread) void act('local', { id, read: Date.now() });
   }, [id, room.last?.id, room.unread]);
   useEffect(() => () => window.clearTimeout(press.current), []);
-  const write = (text: string) => { setDraft(text); void call('local', { id, draft: text }).catch(error); };
+  const write = (text: string) => {
+    setDraft(text);
+    const now = Date.now();
+    const bump = Boolean(text.trim() && now - heldAt.current >= 1500);
+    if (bump) heldAt.current = now;
+    void call('local', { id, draft: text, ...(bump ? { typing: true } : {}) }).catch(error);
+  };
   const send = async (part?: Part) => {
     if (!part && !draft.trim()) return;
     const value = part ?? (/^https?:\/\/\S+$/i.test(draft.trim()) ? { t: 'link', url: draft.trim(), text: '' } : { t: 'text', text: draft });
@@ -195,9 +201,9 @@ export function Talk({ room, back }: { room: ChatRoom; back(): void }) {
                 onPointerDown={() => { press.current = window.setTimeout(() => setMenu(line.id), 490); }} onPointerUp={() => clearTimeout(press.current)} onPointerLeave={() => clearTimeout(press.current)} onPointerCancel={() => clearTimeout(press.current)}
                 onClick={selected.length ? toggle : undefined}>
                 {line.quote > 0 && <blockquote>{quoted ? `${name(quoted.who)}　${summary(quoted)}` : `引用消息 #${line.quote}`}</blockquote>}
-                {line.part.t === 'money' ? <button className="pt-chat-song" disabled={own || !!line.taken.length || !data.wallets.length} onClick={() => sheet(<Transfer id={id} line={line}/>)}><Icon name="gift"/>{line.part.sum} {line.part.text} · {line.taken.length ? '已领取' : own ? '待领取' : '领取'}</button> : line.part.t === 'song' ? <button className="pt-chat-song" title={line.part.source ? "查看收听记录" : "一起听"} onClick={() => music.choose(line.id)}><Track song={line.part}/></button> : <Content part={line.part} line={line} who={line.who}/>}
+                {line.part.t === 'money' ? <button className="pt-chat-song" disabled={own || !!line.taken.length || !data.wallets.length} onClick={() => sheet(<Transfer id={id} line={line}/>)}><Icon name="gift"/>{line.part.sum} {line.part.text} · {line.taken.length ? '已领取' : own ? '待领取' : '领取'}</button> : line.part.t === 'song' ? <button className="pt-chat-song" title={line.part.source ? "查看收听记录" : "一起听"} onClick={() => music.choose(line.id)}><Track song={line.part}/></button> : <Content part={line.part} line={line} who={line.who} listen={room.listen}/>}
               </div>
-              {own && index === lines.length - 1 && <small>{Object.values(room.read).some((v) => v >= line.id) ? '已读' : '已送达'}</small>}
+              {own && index === lines.length - 1 && <small>{Object.values(room.read).some((v) => v >= line.id) ? '已读' : holding ? <>等待连发… <button type="button" className="pt-chat-text" onClick={() => void act('flush', {})}>立即发</button></> : '已送达'}</small>}
               {menu === line.id && <div className="pt-chat-menu">
                 <button onClick={() => { quoteLine(line); input.current?.focus(); }}>引用</button>
                 <button onClick={() => void act('fav', line.id)}>{mark ? '取消收藏' : '收藏'}</button>

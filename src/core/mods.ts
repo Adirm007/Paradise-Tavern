@@ -32,6 +32,10 @@ export interface At {
   touch(): void;
   /** Ask for a dispatch after this write. A delay coalesces rapid edits until the next dispatch. */
   ring(delayMs?: number): void;
+  /** Extend a pending delayed dispatch while the player is still typing. Does nothing if no delay is armed. */
+  hold(delayMs: number): void;
+  /** True while a delayed dispatch timer is waiting to coalesce rapid messages. */
+  readonly holding: boolean;
   /** Leaves work for whoever answers `rp_task`. It hangs on a scene, the present one unless another is named, and goes when that scene is removed. */
   ask(task: { title: string; prompts: { role: string; content: string }[]; key?: string; input?: Record<string, Json>; turn?: number }): number;
 }
@@ -142,7 +146,7 @@ export class ModDesk {
     // Every time: a write that was taken back takes the tables back too.
     if (mod.tables) story.db.db.exec(mod.tables);
     let held = courier;
-    const { backstage } = this, { id } = story;
+    const { backstage, delayed } = this, { id } = story;
     return {
       engine: this.engine, story, pack, cast: castOf(story, pack), settings, head, get courier() { return (held ??= new Courier(story.db, story.db.meta().epoch)); }, backstage: Boolean(courier && courier.epoch < 0), about, get staffed() { return backstage.bell.awake(); },
       touch: () => this.touch(story),
@@ -155,6 +159,16 @@ export class ModDesk {
           backstage.bell.ring(id, mod.id);
         }, delayMs).unref());
       },
+      hold: (delayMs) => {
+        const key = aideKey(id, mod.id);
+        if (!this.delayed.has(key) || !(delayMs > 0)) return;
+        this.cancelDelay(id, mod.id);
+        this.delayed.set(key, setTimeout(() => {
+          this.delayed.delete(key);
+          backstage.bell.ring(id, mod.id);
+        }, delayMs).unref());
+      },
+      get holding() { return delayed.has(aideKey(id, mod.id)); },
       ask: (task) => {
         this.touch(story);
         const turn = task.turn ?? head;

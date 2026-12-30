@@ -16,7 +16,7 @@ before(async () => {
   room = await Ground.open('chat', { cards: ['phone'], global: true, courier: true });
   story = await room.story('phone');
   await room.ui("pt.desk.setView('stage')");
-  await room.ui("pt.desk.setMods({chat:{on:true}})");
+  await room.ui("pt.desk.setMods({chat:{on:true,settings:{delay:2}}})");
 });
 after(() => room?.close());
 
@@ -121,6 +121,8 @@ test('通讯 · 唯一默认主题，编辑、保存、导出、重新导入，�
     await has('.pt-chat-skins', '编辑代码');
   };
   await settings();
+  await has('.pt-chat-models', '私聊模型');
+  assert.equal(await room.ui("document.querySelectorAll('.pt-chat-models .pt-model-picker').length"), 2, '私聊与世界模型均支持精确模型和思考强度选择');
   assert.equal(await room.ui("document.querySelectorAll('.pt-chat-skins option').length"), 1);
   await room.ui("pt.desk.setMods({chat:{on:true}}, true)");
   await room.ui("pt.desk.setMods({chat:{on:false}})");
@@ -161,14 +163,13 @@ test('通讯 · 唯一默认主题，编辑、保存、导出、重新导入，�
   wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(16000, 40);
   writeFileSync(fixture, wav);
   await room.chrome.files("document.querySelector('.pt-chat-sheet input[type=file]')", 'panel', [fixture]);
-  await room.until("document.querySelector('.pt-chat-player audio')?.currentTime > 0", '本地音频解码播放');
+  await has('.pt-chat-board', '一起听邀请 · 静音');
+  await has('.pt-chat-music', '等待同意');
+  await tell('一起听 阿棠｜同意');
+  await room.until("document.querySelector('.pt-chat-player audio')?.currentTime > 0", '同意后本地音频解码播放');
+  await has('.pt-chat-board', '阿棠接受了邀请，正在一起听');
   await room.fits('music');
-  await room.tap('[aria-label="结束一起听"]');
-  await room.tap('.pt-chat-talk [aria-label="一起听"]');
-  await has('.pt-chat-sheet', '静音');
-  await room.tap('.pt-chat-sheet button', { text: '静音' });
-  await room.until("document.querySelector('.pt-chat-player audio')?.currentTime > 0", '歌单重播');
-  await room.tap('[aria-label="结束一起听"]');
+  const countBeforeSwitch = await room.ui("document.querySelectorAll('.pt-chat-board .pt-chat-bubble').length");
   await room.tap('.pt-chat-talk [aria-label="一起听"]');
   await room.tap('.pt-chat-kind button', { text: '播客' });
   await room.write('.pt-chat-sheet input[aria-label="主播"]', '电台主持人');
@@ -176,10 +177,12 @@ test('通讯 · 唯一默认主题，编辑、保存、导出、重新导入，�
   const episode = path.join(room.data, '港口访谈.wav');
   writeFileSync(episode, wav);
   await room.chrome.files("document.querySelector('.pt-chat-sheet input[type=file]')", 'panel', [episode]);
-  await room.until("document.querySelector('.pt-chat-player audio[aria-label=港口访谈]')?.currentTime > 0", '本地播客解码播放');
-  await has('.pt-chat-board', '播客 · 港口访谈 · 电台主持人');
+  await room.until("document.querySelector('.pt-chat-player audio[aria-label=港口访谈]')?.currentTime > 0", '静默切到播客并解码播放');
+  await has('.pt-chat-music', '港口访谈');
+  assert.equal(await room.ui("document.querySelectorAll('.pt-chat-board .pt-chat-bubble').length"), countBeforeSwitch, '切歌不往聊天区弹新气泡');
   await room.fits('episode');
   await room.tap('[aria-label="结束一起听"]');
+  await has('.pt-chat-board', '结束了一起听（共听了 2 首）');
   await room.tap('.pt-chat-talk [aria-label="故事通话"]');
   await room.write('.pt-chat-sheet textarea', '我到站了');
   await room.tap('.pt-chat-sheet button', { text: '说话' });

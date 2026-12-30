@@ -153,27 +153,36 @@ test('通讯口令误贴到主笔或其他角色时不交付，仍可在正确�
   assert.equal(engine.library.writers.of(story.id)?.conversation, main.id);
 });
 
-test('通讯连发合并后只通知一次，提前派发会撤销本批原定的通知', async t => {
+test('通讯连发合并后只通知一次，打字自动续期，提前派发或立即发撤销原定通知', async t => {
   const { engine, story, call } = await open();
   const errands = new Errands(engine, new Post(engine.dataDir));
   const notified: string[] = [];
   engine.mods.backstage.bell.ring = (_story, mod) => { notified.push(mod); };
   await engine.modTool('chat', { op: 'say', text: '好友 阿棠' });
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const advance = async () => {
-    t.mock.timers.tick(2500);
+  const advance = async (ms = 8000) => {
+    t.mock.timers.tick(ms);
     await new Promise<void>(resolve => setImmediate(resolve));
   };
   await call('send', { id: '阿棠', parts: ['甲'] });
+  await advance(5000);
+  assert.deepEqual(notified, [], '默认 8 秒内不急着发出第一句');
+  await call('local', { id: '阿棠', draft: '正在写乙', typing: true });
+  await advance(5000);
+  assert.deepEqual(notified, [], '继续打字顺延合并计时');
   await call('send', { id: '阿棠', parts: ['乙'] });
-  await advance();
+  await advance(8000);
   assert.deepEqual(notified, ['chat']);
   await call('send', { id: '阿棠', parts: ['丙'] });
   await errands.ring({ story: story.id, mod: 'chat' });
   const waiting = engine.library.aides.of(aideKey(story.id, 'chat'))!;
   assert.match(waiting.pages.join(''), /甲[\s\S]*乙[\s\S]*丙/);
-  await advance();
+  await advance(8000);
   assert.deepEqual(notified, ['chat'], '已经派过的口令不能再打断同一份交代');
+  await call('send', { id: '阿棠', parts: ['丁'] });
+  await call('flush', {});
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(notified, ['chat', 'chat']);
 });
 
 test('通讯在忙时收到群消息，按收件人各接一次，不重复派发或混入私聊', async () => {
@@ -515,4 +524,58 @@ test('跨卡通用智能好感对接：自动避开派生表、日常平滑蓄�
   engine.mods.set(story, { chat: { settings: { affinity: 'off' } } });
   await chatOnce('随便聊聊', '消息 阿舟｜嗯\n心意 阿舟｜心动 +5｜关闭时不生效');
   assert.equal(bond(), 24);
+});
+
+
+test('一起听邀请同意制：切歌静默同步不刷气泡不唤醒后台，聊天自然携带当前曲目，直到主动结束', async () => {
+  const { engine, story, call, view, log } = await open();
+  const { backstage } = engine.mods;
+  await call('add', ['阿棠']);
+
+  // 1. Player sends a listen-together invite (one invite card, triggers character response).
+  await call('listen.invite', { id: '阿棠', song: { t: 'song', text: '潜在的なアイ', by: '13.3g', source: 'music' } });
+  let room = (await view()).rooms.find((r) => r.id === '阿棠')!;
+  assert.equal(room.size, 1);
+  assert.equal(room.listen?.state, 'invited');
+  assert.equal(room.listen?.song.text, '潜在的なアイ');
+
+  // 2. Character sees the invite and accepts (plus a casual reply).
+  const inviteOrder = backstage.order(story, 'chat', 'listen-tang')!;
+  const inviteBrief = (await engine.modTool('chat', { op: 'open' }, inviteOrder.order) as { text: string }).text;
+  assert.match(inviteBrief, /\[一起听邀请\] 潜在的なアイ · 13\.3g/);
+  assert.match(inviteBrief, /"状态":"待你同意"/);
+  await engine.modTool('chat', { op: 'say', text: '一起听 阿棠｜同意\n消息 阿棠｜行啊，刚戴上耳机' }, inviteOrder.order);
+  log().release();
+  room = (await view()).rooms.find((r) => r.id === '阿棠')!;
+  assert.equal(room.listen?.state, 'active');
+  const sizeAfterAccept = room.size;
+
+  // 3. Switching songs multiple times updates state silently: ZERO new chat bubbles and ZERO backstage wakeups.
+  await call('listen.track', { id: '阿棠', song: { t: 'song', text: 'THERE IS A REASON', by: '鈴木このみ', source: 'music' } });
+  await call('listen.track', { id: '阿棠', song: { t: 'song', text: 'THERE IS A REASON', by: '鈴木このみ', source: 'music' } });
+  await call('listen.track', { id: '阿棠', song: { t: 'song', text: '夜に駆ける', by: 'YOASOBI', source: 'music' } });
+  room = (await view()).rooms.find((r) => r.id === '阿棠')!;
+  assert.equal(room.size, sizeAfterAccept, '切歌绝不向聊天区刷出任何新气泡或系统提示');
+  assert.equal(room.listen?.song.text, '夜に駆ける');
+  assert.deepEqual(room.listen?.history, ['潜在的なアイ · 13.3g', 'THERE IS A REASON · 鈴木このみ', '夜に駆ける · YOASOBI']);
+  assert.equal(backstage.order(story, 'chat', 'listen-tang'), null, '切歌不触发多余后台调用');
+
+  // 4. Normal chat during listen-together naturally carries the current track in the brief.
+  await call('send', { id: '阿棠', parts: ['这首节奏好快'] });
+  const chatOrder = backstage.order(story, 'chat', 'listen-tang')!;
+  const chatBrief = (await engine.modTool('chat', { op: 'open' }, chatOrder.order) as { text: string }).text;
+  assert.match(chatBrief, /"状态":"进行中"/);
+  assert.match(chatBrief, /"当前曲目":"夜に駆ける · YOASOBI"/);
+  await engine.modTool('chat', { op: 'say', text: '消息 阿棠 → 林越 回 #1｜确实挺上头' }, chatOrder.order);
+  log().release();
+  // Verify the `→ 收件人 回 #编号` bug fix puts the reply in the right room, never a ghost `阿棠&林越 回` room.
+  assert.equal(log().phone().rooms.has('阿棠&林越 回'), false);
+  assert.ok((await view()).rooms.find((r) => r.id === '阿棠')!.last?.part?.text?.includes('确实挺上头'));
+
+  // 5. Ending listen-together closes the session cleanly without waking the agent.
+  await call('listen.end', { id: '阿棠' });
+  room = (await view()).rooms.find((r) => r.id === '阿棠')!;
+  assert.equal(room.listen?.state, 'ended');
+  assert.match(room.last?.note ?? '', /结束了一起听（共听了 3 首）/);
+  assert.equal(backstage.order(story, 'chat', 'listen-tang'), null);
 });

@@ -36,50 +36,87 @@ export function Solo({ song }: { song: Song }) {
 }
 
 type Selection = number | 'music' | 'podcast';
-function Queue({ id, choose }: { id: string; choose(value: Selection): void }) {
+function Queue({ room, choose }: { room: ChatRoom; choose(value: Selection): void }) {
   const { data, name, close } = usePhone();
   const [url, link] = useState(''), [title, label] = useState('');
   const [episode, podcast] = useState(false), [by, credit] = useState('');
+  const [shareOnly, setShareOnly] = useState(false);
+  const { id } = room;
+  const session = room.listen && (room.listen.state === 'invited' || room.listen.state === 'active') ? room.listen : null;
   const songs = data.rooms.find((r) => r.id === id)?.songs ?? [];
-  const share = async (song: Omit<Song, 'by'>) => {
-    await act<number>('queue', { id, song: { ...song, by: by.trim(), ...(episode ? { episode: true } : {}) } }, (number) => { choose(number); close(); });
+  const pick = async (raw: Omit<Song, 'by'>) => {
+    const song: Song = { ...raw, by: by.trim(), ...(episode ? { episode: true } : {}) };
+    if (shareOnly) {
+      await act<number>('queue', { id, song }, (number) => { choose(number); close(); });
+      return;
+    }
+    if (session) {
+      // Already in an active/invited listen-together session: silently switch track without posting a chat bubble.
+      await act('listen.track', { id, song }, () => { choose(0); close(); });
+      return;
+    }
+    await act<number>('listen.invite', { id, song }, () => { choose(0); close(); });
   };
   const local = async (file: File) => {
     const part = await upload(file);
     if (!('file' in part)) throw new Error('请选择音频文件');
-    await share({ t: 'song', text: file.name.replace(/\.[^.]+$/, ''), file: part.file });
+    await pick({ t: 'song', text: file.name.replace(/\.[^.]+$/, ''), file: part.file });
   };
-  return <Sheet title="一起听">
+  return <Sheet title={session ? '一起听 · 切歌' : '一起听'}>
     <div className="pt-chat-kind" role="group" aria-label="分享音频类型">
       <button aria-pressed={!episode} onClick={() => podcast(false)}>音乐</button>
       <button aria-pressed={episode} onClick={() => podcast(true)}>播客</button>
     </div>
-    <button className="pt-chat-row" onClick={() => { choose(episode ? 'podcast' : 'music'); close(); }}><Icon name={episode ? 'sound' : 'music'}/><span>网易云音乐<small>连接本机客户端 · 音乐和播客</small></span><Icon name="right"/></button>
+    {!session && <label className="pt-chat-row"><input type="checkbox" checked={shareOnly} onChange={(e) => setShareOnly(e.target.checked)}/><span>仅分享单曲到聊天（不发起一起听邀请）</span></label>}
+    <button className="pt-chat-row" onClick={() => { choose(episode ? 'podcast' : 'music'); close(); }}><Icon name={episode ? 'sound' : 'music'}/><span>网易云音乐<small>连接本机客户端 · 邀请后静默切歌</small></span><Icon name="right"/></button>
     <input value={by} aria-label={episode ? '主播' : '歌手'} placeholder={episode ? '主播（选填）' : '歌手（选填）'} onChange={(e) => credit(e.target.value)}/>
-    <label className="pt-chat-row"><Icon name={episode ? 'sound' : 'music'}/>本地音频<input hidden type="file" accept="audio/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) void local(f).catch(error); }}/></label>
-    {!!data.sounds.length && <select value="" aria-label="卡内音乐" onChange={(e) => void share({ t: 'song', text: e.target.value })}><option disabled value="">选择卡内音频</option>{data.sounds.map((s, i) => <option key={i}>{s.name}</option>)}</select>}
+    <label className="pt-chat-row"><Icon name={episode ? 'sound' : 'music'}/>{session ? '切歌（本地音频）' : shareOnly ? '分享本地音频' : '本地音频邀请一起听'}<input hidden type="file" accept="audio/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) void local(f).catch(error); }}/></label>
+    {!!data.sounds.length && <select value="" aria-label="卡内音乐" onChange={(e) => void pick({ t: 'song', text: e.target.value })}><option disabled value="">选择卡内音频</option>{data.sounds.map((s, i) => <option key={i}>{s.name}</option>)}</select>}
     <details><summary>分享链接</summary>
       <input value={title} placeholder={episode ? '节目名' : '歌名'} onChange={(e) => label(e.target.value)}/>
       <input type="url" value={url} placeholder="https://" onChange={(e) => link(e.target.value)}/>
       <small>允许域名中的音频直链可以播放，平台页面以链接分享。</small>
-      <Action disabled={!URL.canParse(url) || !/^https?:\/\//i.test(url) || !title.trim()} tap={() => void share({ t: 'song', text: title.trim(), url })}>{episode ? '分享播客' : '点歌'}</Action>
+      <Action disabled={!URL.canParse(url) || !/^https?:\/\//i.test(url) || !title.trim()} tap={() => void pick({ t: 'song', text: title.trim(), url })}>{session ? '切到这首' : shareOnly ? (episode ? '分享播客' : '点歌') : '邀请一起听'}</Action>
     </details>
-    <b>本会话歌单 · {songs.length}</b>
-    {songs.map((v) => <button key={v.id} className="pt-chat-row" onClick={() => { choose(v.id); close(); }}><Track song={v.song}/><small>{v.song.source ? '网易云记录' : name(v.who) + '分享'}</small></button>)}
+    {!!songs.length && <>
+      <b>本会话歌单 · {songs.length}</b>
+      {songs.map((v) => <button key={v.id} className="pt-chat-row" onClick={() => {
+        if (session && !v.song.source) void act('listen.track', { id, song: v.song }, () => { choose(0); close(); });
+        else { choose(v.id); close(); }
+      }}><Track song={v.song}/><small>{v.song.source ? '网易云记录' : name(v.who) + '分享'}</small></button>)}
+    </>}
   </Sheet>;
 }
 export function useMusic(room: ChatRoom) {
   const { sheet, name } = usePhone();
   const [chosen, choose] = useState<Selection>(0);
+  const session = room.listen && (room.listen.state === 'invited' || room.listen.state === 'active') ? room.listen : null;
   const index = room.songs.findIndex((s) => s.id === chosen);
   const item = room.songs[index], next = room.songs.find((s, i) => i > index && !s.song.source);
-  const queue = () => sheet(<Queue id={room.id} choose={choose}/>);
-  const player = typeof chosen === 'string' ? <Listening key={chosen} initial={chosen} room={room} stop={() => choose(0)}/> : item && <div className="pt-chat-music">
-    <button className="pt-chat-song" onClick={queue}><Icon name={isPodcast(item.song) ? 'sound' : 'music'} size={17}/><span>{item.song.text}<small>{item.song.by || name(item.who) + '分享'} · {index+1}/{room.songs.length}</small></span></button>
-    {item.song.source ? <button className="pt-chat-text" onClick={() => choose(isPodcast(item.song) ? 'podcast' : 'music')}>连接网易云当前播放</button> :
-      <Player key={item.id} song={item.song} next={() => { if (next) choose(next.id); }}/>}
-    {next && <Tool icon="fast" title={isPodcast(next.song) ? '下一集' : '下一首'} tap={() => choose(next.id)}/>}
-    <Tool icon="close" title="结束一起听" tap={() => choose(0)}/>
-  </div>;
+  const queue = () => sheet(<Queue room={room} choose={choose}/>);
+  const endSession = () => void act('listen.end', { id: room.id }, () => choose(0));
+
+  let player = null;
+  if (typeof chosen === 'string' || session?.song.source) {
+    const mode = typeof chosen === 'string' ? chosen : session!.song.source!;
+    player = <Listening key={`${room.id}:${mode}`} initial={mode} room={room} stop={() => choose(0)}/>;
+  } else if (session) {
+    const peerLabel = room.group ? '大家' : name(room.id);
+    const nextLocal = room.songs.find((s) => !s.song.source && s.song.text !== session.song.text);
+    player = <div className="pt-chat-music">
+      <button className="pt-chat-song" onClick={queue}><Icon name={isPodcast(session.song) ? 'sound' : 'music'} size={17}/><span>{session.song.text}<small>{session.state === 'invited' ? `已邀请${peerLabel}，等待同意…` : `正在与${peerLabel}一起听${session.song.by ? ' · ' + session.song.by : ''}`}</small></span></button>
+      {session.state === 'active' && <Player key={`${session.id}:${session.song.text}:${session.song.file ?? ''}`} song={session.song} next={nextLocal ? () => void act('listen.track', { id: room.id, song: nextLocal.song }) : undefined}/>}
+      {session.state === 'active' && nextLocal && <Tool icon="fast" title={isPodcast(nextLocal.song) ? '下一集' : '下一首'} tap={() => void act('listen.track', { id: room.id, song: nextLocal.song })}/>}
+      <Tool icon="close" title={session.state === 'invited' ? '取消邀请' : '结束一起听'} tap={endSession}/>
+    </div>;
+  } else if (item) {
+    player = <div className="pt-chat-music">
+      <button className="pt-chat-song" onClick={queue}><Icon name={isPodcast(item.song) ? 'sound' : 'music'} size={17}/><span>{item.song.text}<small>{item.song.by || name(item.who) + '分享'} · {index + 1}/{room.songs.length}</small></span></button>
+      {item.song.source ? <button className="pt-chat-text" onClick={() => choose(isPodcast(item.song) ? 'podcast' : 'music')}>连接网易云当前播放</button> :
+        <Player key={item.id} song={item.song} next={() => { if (next) choose(next.id); }}/>}
+      {next && <Tool icon="fast" title={isPodcast(next.song) ? '下一集' : '下一首'} tap={() => choose(next.id)}/>}
+      <Tool icon="close" title="结束一起听" tap={() => choose(0)}/>
+    </div>;
+  }
   return { player, queue, choose };
 }

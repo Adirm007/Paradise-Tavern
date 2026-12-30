@@ -2,7 +2,7 @@
 import type { ComponentType } from 'react';
 import type { ModSettings, StoryModView } from '../shared/mods';
 import type { IconName } from '../ui/parts/Icon';
-import { ChatDrawer, ChatSettings, badge } from './chat/ui';
+import { ChatDrawer, ChatSettings, ChatWatch, badge } from './chat/ui';
 import { DirectorDrawer, DirectorSettings, DirectorWatch, waitingOf } from './director/ui';
 
 export interface ModPanel {
@@ -16,6 +16,6 @@ export interface ModPanel {
 }
 
 export const MOD_PANELS: Readonly<Record<string, ModPanel>> = {
-  chat: { icon: 'chat', Settings: ChatSettings, drawer: { label: '通讯', title: '通讯', Body: ChatDrawer, badge } },
+  chat: { icon: 'chat', Settings: ChatSettings, drawer: { label: '通讯', title: '通讯', Body: ChatDrawer, badge }, Watch: ChatWatch },
   director: { icon: 'film', Settings: DirectorSettings, drawer: { label: '分卷', title: '分卷导演', Body: DirectorDrawer, badge: waitingOf }, Watch: DirectorWatch },
 };
